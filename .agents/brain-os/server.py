@@ -1263,6 +1263,28 @@ def _git_env(env_extra: dict[str, str] | None = None) -> dict[str, str]:
         v = env.get(k, "")
         if "127.0.0.1" in v or "localhost" in v.lower():
             env.pop(k, None)
+    for k in (
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "GIT_SSL_CAINFO",
+        "GIT_SSL_CAPATH",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "AWS_CA_BUNDLE",
+        "PIP_CERT",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+        "npm_config_cafile",
+    ):
+        v = env.get(k, "")
+        if v and (
+            "proxy_cert" in v
+            or "exebox-cert" in v
+            or "/var/folders/" in v
+            or "/tmp/" in v
+            or not Path(v).exists()
+        ):
+            env.pop(k, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     path_parts = env.get("PATH", "").split(":") if env.get("PATH") else []
     for req_dir in ("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"):
@@ -2401,12 +2423,19 @@ def run_self_test() -> int:
         assert gh_after["versions"][-1]["title"] == "Versione 1 Rinominata"
         assert gh_after["versions"][0]["title"] == "Versione 2"
 
-        saved_env = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY")}
+        saved_env = {
+            k: os.environ.get(k)
+            for k in ("HTTPS_PROXY", "HTTP_PROXY", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE")
+        }
         try:
             os.environ["HTTPS_PROXY"] = "http://127.0.0.1:51167"
             os.environ["HTTP_PROXY"] = "http://proxy.example.com:8080"
+            os.environ["GIT_SSL_CAINFO"] = "/var/folders/x/T/proxy_cert_123.pem"
+            os.environ["CURL_CA_BUNDLE"] = "/tmp/exebox-cert-999.crt"
             cleaned_env = _git_env()
             assert "HTTPS_PROXY" not in cleaned_env
+            assert "GIT_SSL_CAINFO" not in cleaned_env
+            assert "CURL_CA_BUNDLE" not in cleaned_env
             assert cleaned_env.get("HTTP_PROXY") == "http://proxy.example.com:8080"
         finally:
             for k, old_val in saved_env.items():

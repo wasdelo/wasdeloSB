@@ -88,6 +88,28 @@ def start_server_detached() -> None:
         v = env.get(k, "")
         if "127.0.0.1" in v or "localhost" in v.lower():
             env.pop(k, None)
+    for k in (
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "GIT_SSL_CAINFO",
+        "GIT_SSL_CAPATH",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "AWS_CA_BUNDLE",
+        "PIP_CERT",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+        "npm_config_cafile",
+    ):
+        v = env.get(k, "")
+        if v and (
+            "proxy_cert" in v
+            or "exebox-cert" in v
+            or "/var/folders/" in v
+            or "/tmp/" in v
+            or not Path(v).exists()
+        ):
+            env.pop(k, None)
     env.update(
         {
             "SECOND_BRAIN_VAULT": str(VAULT_ROOT),
