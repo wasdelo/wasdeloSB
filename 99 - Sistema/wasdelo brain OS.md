@@ -25,7 +25,8 @@ Pannello di controllo locale in **Dark Mode** per gestire il Second Brain in mod
 3. **Sync Moodle IED 1-Click & `Lint Vault`:** avvia la sincronizzazione di `learn.ied.it` (`/sync-moodle`) oppure esegui l'audit immediato della salute del grafo (`/lint-vault`) con segnalazione di orfani, link rotti e note da distillare.
 4. **Ripasso Spaziato (`Ripasso Oggi`) & `Grafo Concetti`:** sessioni Active Recall con algoritmo SM-2 sulle Note Atomiche (`ultima_revisione`, `prossimo_ripasso`, `padronanza`) e grafo force-directed interattivo delle connessioni.
 5. **Navigazione, Schemi PDF & Lettore Rapido (`⌘K`):** esplora Corsi (tutti e 4 con pulsante `Schema PDF`), Note Atomiche, Progetti, Schemi PDF, Registrazioni, Inbox e Daily con anteprima Markdown, PDF inline e **Apri in Obsidian**.
-6. **Console AI *Query-to-Wiki*:** quiz Active Recall, distillazione Inbox, chat diretta con Antigravity e pulsante **Salva nel Vault** su ogni risposta utile, registrato in [[Log Conoscenza]].
+6. **Sezione `GitHub` (`wasdelo/wasdeloSB`):** visualizza tutte le versioni caricate, rinomina il titolo di una versione (sincronizzando locale e GitHub) e carica la versione corrente con 1 clic.
+7. **Console AI *Query-to-Wiki*:** quiz Active Recall, distillazione Inbox, chat diretta con Antigravity e pulsante **Salva nel Vault** su ogni risposta utile, registrato in [[Log Conoscenza]].
 
 ## 🔗 Collegamenti
 - [[Home]]

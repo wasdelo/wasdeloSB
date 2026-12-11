@@ -62,6 +62,7 @@ AUDIO_EXTS = {".m4a", ".mp3", ".webm", ".wav", ".ogg", ".aac"}
 WIKILINK_RE = re.compile(r"\[\[([^\[\]|#]+)(?:#[^\[\]|]+)?(?:\|([^\[\]]+))?\]\]")
 
 STATE_LOCK = threading.Lock()
+GIT_LOCK = threading.Lock()
 JOBS: dict[str, dict[str, Any]] = {}
 LAST_ACTIVITY_TS = time.time()
 
@@ -940,6 +941,7 @@ def build_overview_payload(vault_root: Path) -> dict[str, Any]:
             for a in recent_atts
         ],
         "moodle_last_sync": index["moodle_last_sync"],
+        "github": build_github_summary(vault_root),
         "system": {
             "ai_connected": bool(find_agentapi()),
             "telegram_running": is_telegram_running(),
@@ -1253,6 +1255,392 @@ def fetch_url_title(url: str) -> str:
     return fallback
 
 
+def _git_env(env_extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    path_parts = env.get("PATH", "").split(":") if env.get("PATH") else []
+    for req_dir in ("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"):
+        if req_dir not in path_parts:
+            path_parts.append(req_dir)
+    env["PATH"] = ":".join(path_parts)
+    if env_extra:
+        env.update(env_extra)
+    return env
+
+
+def run_git(
+    vault_root: Path,
+    args: list[str],
+    input_text: str | None = None,
+    env_extra: dict[str, str] | None = None,
+    timeout: int = 30,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=str(vault_root),
+        input=input_text,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        env=_git_env(env_extra),
+        timeout=timeout,
+    )
+
+
+def _scrub_secrets(text: str) -> str:
+    return re.sub(r"(ghp_|github_pat_)[A-Za-z0-9_]+", "[REDACTED]", text or "")
+
+
+def _clean_github_remote(raw_url: str) -> tuple[str, str]:
+    url = (raw_url or "").strip()
+    if not url:
+        return "", ""
+    m_ssh = re.match(r"^git@github\.com:([^/]+/[^/]+?)(?:\.git)?$", url)
+    if m_ssh:
+        slug = m_ssh.group(1)
+        return f"https://github.com/{slug}", slug
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme in ("http", "https") and host:
+        path = parsed.path.lstrip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        return f"https://{host}/{path}", path
+    return "", ""
+
+
+def _parse_status_z(raw_z: str) -> list[dict[str, str]]:
+    if not raw_z:
+        return []
+    tokens = raw_z.split("\x00")
+    changes: list[dict[str, str]] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if len(tok) < 4:
+            continue
+        xy = tok[:2]
+        rel = unicodedata.normalize("NFC", tok[3:])
+        if "R" in xy or "C" in xy:
+            if i < len(tokens):
+                i += 1
+        if xy == "??" or "A" in xy:
+            label = "Nuovo"
+        elif "D" in xy:
+            label = "Rimosso"
+        elif "R" in xy:
+            label = "Rinominato"
+        else:
+            label = "Modificato"
+        changes.append({"code": xy, "label": label, "path": rel})
+    return changes
+
+
+def _parse_shortstat_line(line: str) -> str:
+    s = line.strip()
+    if not s:
+        return ""
+    files_m = re.search(r"(\d+)\s+files?\s+changed", s)
+    ins_m = re.search(r"(\d+)\s+insertions?\(\+\)", s)
+    del_m = re.search(r"(\d+)\s+deletions?\(-\)", s)
+    parts: list[str] = []
+    if files_m:
+        parts.append(f"{files_m.group(1)} file")
+    if ins_m:
+        parts.append(f"+{ins_m.group(1)}")
+    if del_m:
+        parts.append(f"-{del_m.group(1)}")
+    return " · ".join(parts)
+
+
+def build_github_summary(vault_root: Path) -> dict[str, Any]:
+    if not (vault_root / ".git").exists():
+        return {
+            "is_repo": False,
+            "branch": "",
+            "repo_slug": "",
+            "repo_url": "",
+            "version_count": 0,
+            "pending_count": 0,
+            "ahead_count": 0,
+            "synced": False,
+        }
+    branch_res = run_git(vault_root, ["rev-parse", "--abbrev-ref", "HEAD"])
+    branch = branch_res.stdout.strip() if branch_res.returncode == 0 else "main"
+    remote_res = run_git(vault_root, ["remote", "get-url", "origin"])
+    repo_url, repo_slug = _clean_github_remote(
+        remote_res.stdout if remote_res.returncode == 0 else ""
+    )
+    cnt_res = run_git(vault_root, ["rev-list", "--count", "HEAD"])
+    version_count = int(cnt_res.stdout.strip()) if cnt_res.returncode == 0 and cnt_res.stdout.strip().isdigit() else 0
+    st_res = run_git(vault_root, ["status", "--porcelain=v1", "-z", "-uall"])
+    pending_count = len(_parse_status_z(st_res.stdout)) if st_res.returncode == 0 else 0
+
+    ahead_count = 0
+    if repo_url:
+        up_res = run_git(vault_root, ["rev-parse", "--verify", f"origin/{branch}"])
+        if up_res.returncode == 0:
+            ah_res = run_git(vault_root, ["rev-list", "--count", f"origin/{branch}..HEAD"])
+            if ah_res.returncode == 0 and ah_res.stdout.strip().isdigit():
+                ahead_count = int(ah_res.stdout.strip())
+        else:
+            ahead_count = version_count
+
+    return {
+        "is_repo": True,
+        "branch": branch,
+        "repo_slug": repo_slug,
+        "repo_url": repo_url,
+        "version_count": version_count,
+        "pending_count": pending_count,
+        "ahead_count": ahead_count,
+        "synced": bool(repo_url) and pending_count == 0 and ahead_count == 0,
+    }
+
+
+def build_github_payload(vault_root: Path, limit: int = 50) -> dict[str, Any]:
+    summary = build_github_summary(vault_root)
+    if not summary["is_repo"]:
+        return {**summary, "changes": [], "versions": []}
+
+    branch = summary["branch"]
+    repo_url = summary["repo_url"]
+    st_res = run_git(vault_root, ["status", "--porcelain=v1", "-z", "-uall"])
+    changes = _parse_status_z(st_res.stdout) if st_res.returncode == 0 else []
+
+    unpushed: set[str] = set()
+    if repo_url:
+        up_res = run_git(vault_root, ["rev-parse", "--verify", f"origin/{branch}"])
+        if up_res.returncode == 0:
+            ah_res = run_git(vault_root, ["rev-list", f"origin/{branch}..HEAD"])
+            if ah_res.returncode == 0:
+                unpushed = {ln.strip() for ln in ah_res.stdout.splitlines() if ln.strip()}
+        else:
+            all_res = run_git(vault_root, ["rev-list", "HEAD"])
+            if all_res.returncode == 0:
+                unpushed = {ln.strip() for ln in all_res.stdout.splitlines() if ln.strip()}
+
+    head_res = run_git(vault_root, ["rev-parse", "HEAD"])
+    head_sha = head_res.stdout.strip() if head_res.returncode == 0 else ""
+
+    log_res = run_git(
+        vault_root,
+        [
+            "log",
+            "--no-color",
+            f"-n{limit}",
+            "--shortstat",
+            "--format=COMMIT%x1f%H%x1f%h%x1f%s%x1f%aI%x1f%ar%x1f%an",
+        ],
+    )
+    versions: list[dict[str, Any]] = []
+    if log_res.returncode == 0 and log_res.stdout.strip():
+        cur: dict[str, Any] | None = None
+        for line in log_res.stdout.splitlines():
+            if line.startswith("COMMIT\x1f"):
+                if cur is not None:
+                    versions.append(cur)
+                parts = line.split("\x1f")
+                sha = parts[1] if len(parts) > 1 else ""
+                short_sha = parts[2] if len(parts) > 2 else sha[:7]
+                title = parts[3] if len(parts) > 3 else ""
+                date_iso = parts[4] if len(parts) > 4 else ""
+                rel_time = parts[5] if len(parts) > 5 else ""
+                author = parts[6] if len(parts) > 6 else ""
+                date_fmt = date_iso[:16].replace("T", " ") if len(date_iso) >= 16 else date_iso
+                cur = {
+                    "hash": sha,
+                    "short_hash": short_sha,
+                    "title": title,
+                    "date_iso": date_iso,
+                    "date_fmt": date_fmt,
+                    "relative_time": rel_time,
+                    "author": author,
+                    "pushed": bool(repo_url) and (sha not in unpushed),
+                    "is_head": sha == head_sha,
+                    "stats": "",
+                    "commit_url": f"{repo_url}/commit/{sha}" if repo_url else "",
+                }
+            elif cur is not None and "changed" in line:
+                cur["stats"] = _parse_shortstat_line(line)
+        if cur is not None:
+            versions.append(cur)
+
+    return {
+        **summary,
+        "pending_count": len(changes),
+        "ahead_count": len(unpushed),
+        "synced": bool(repo_url) and len(changes) == 0 and len(unpushed) == 0,
+        "changes": changes,
+        "versions": versions,
+    }
+
+
+def push_current_version(vault_root: Path, message: str = "") -> dict[str, Any]:
+    if not (vault_root / ".git").exists():
+        raise RuntimeError("Questo vault non è un repository Git.")
+    clean_msg = re.sub(r"[\r\n]+", " ", message or "").strip()[:140]
+    if not clean_msg:
+        clean_msg = f"Backup Second Brain — {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}"
+
+    with GIT_LOCK:
+        branch_res = run_git(vault_root, ["rev-parse", "--abbrev-ref", "HEAD"])
+        branch = branch_res.stdout.strip() if branch_res.returncode == 0 else "main"
+        st_res = run_git(vault_root, ["status", "--porcelain=v1", "-z", "-uall"])
+        if st_res.returncode != 0:
+            raise RuntimeError(_scrub_secrets(st_res.stderr or "Errore git status"))
+        dirty = bool(_parse_status_z(st_res.stdout))
+
+        committed = False
+        if dirty:
+            add_res = run_git(vault_root, ["add", "-A"])
+            if add_res.returncode != 0:
+                raise RuntimeError(_scrub_secrets(add_res.stderr or "Errore git add"))
+            cm_res = run_git(vault_root, ["commit", "-m", clean_msg])
+            if cm_res.returncode != 0:
+                raise RuntimeError(_scrub_secrets(cm_res.stderr or cm_res.stdout or "Errore git commit"))
+            committed = True
+
+        ahead = 0
+        up_res = run_git(vault_root, ["rev-parse", "--verify", f"origin/{branch}"])
+        if up_res.returncode == 0:
+            ah_res = run_git(vault_root, ["rev-list", "--count", f"origin/{branch}..HEAD"])
+            if ah_res.returncode == 0 and ah_res.stdout.strip().isdigit():
+                ahead = int(ah_res.stdout.strip())
+        else:
+            ahead = 1
+
+        if not committed and ahead == 0:
+            return {
+                "ok": True,
+                "nothing_to_push": True,
+                "message": "Nessuna modifica da caricare: GitHub è già aggiornato.",
+                "github": build_github_payload(vault_root),
+            }
+
+        push_res = run_git(vault_root, ["push", "-u", "origin", branch], timeout=60)
+        if push_res.returncode != 0:
+            err = _scrub_secrets(push_res.stderr or push_res.stdout or "Errore durante git push")
+            raise RuntimeError(err.strip() or "Errore durante git push")
+
+    append_knowledge_log(
+        vault_root,
+        "backup",
+        f"Sync GitHub ({clean_msg})" if committed else "Push versioni locali su GitHub",
+        f"Caricata versione corrente su branch `{branch}` da `wasdelo brain OS`.",
+    )
+    return {
+        "ok": True,
+        "nothing_to_push": False,
+        "committed": committed,
+        "pushed": True,
+        "commit_title": clean_msg,
+        "github": build_github_payload(vault_root),
+    }
+
+
+def rename_git_version(
+    vault_root: Path,
+    target_sha: str,
+    new_title: str,
+    push_remote: bool = True,
+) -> dict[str, Any]:
+    sha = (target_sha or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError("Hash commit non valido.")
+    clean_title = re.sub(r"[\r\n]+", " ", new_title or "").strip()[:140]
+    if not clean_title:
+        raise RuntimeError("Inserisci un titolo valido per la versione.")
+
+    with GIT_LOCK:
+        anc = run_git(vault_root, ["merge-base", "--is-ancestor", sha, "HEAD"])
+        if anc.returncode != 0:
+            raise RuntimeError("Commit non trovato nella cronologia corrente.")
+
+        branch_res = run_git(vault_root, ["rev-parse", "--abbrev-ref", "HEAD"])
+        branch = branch_res.stdout.strip() if branch_res.returncode == 0 else "main"
+        if not branch or branch == "HEAD":
+            raise RuntimeError("Impossibile rinominare su HEAD scollegato.")
+
+        old_head_res = run_git(vault_root, ["rev-parse", "HEAD"])
+        old_head = old_head_res.stdout.strip()
+
+        desc_res = run_git(vault_root, ["rev-list", "--reverse", f"{sha}..{old_head}"])
+        if desc_res.returncode != 0:
+            raise RuntimeError(_scrub_secrets(desc_res.stderr or "Errore lettura cronologia"))
+        chain = [sha] + [ln.strip() for ln in desc_res.stdout.splitlines() if ln.strip()]
+
+        par_res = run_git(vault_root, ["show", "-s", "--format=%P", sha])
+        first_parents = par_res.stdout.strip().split()
+        if len(first_parents) > 1:
+            raise RuntimeError("La rinomina non è supportata sui merge commit.")
+        cur_parent: str | None = first_parents[0] if first_parents else None
+
+        for cur_sha in chain:
+            pcheck = run_git(vault_root, ["show", "-s", "--format=%P", cur_sha])
+            if len(pcheck.stdout.strip().split()) > 1:
+                raise RuntimeError("La cronologia successiva contiene un merge commit.")
+
+            meta_res = run_git(
+                vault_root,
+                [
+                    "show",
+                    "-s",
+                    "--format=%T%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%B",
+                    cur_sha,
+                ],
+            )
+            if meta_res.returncode != 0:
+                raise RuntimeError(_scrub_secrets(meta_res.stderr or "Errore lettura metadati commit"))
+            parts = meta_res.stdout.split("\x1f", 7)
+            if len(parts) < 8:
+                raise RuntimeError("Metadati commit incompleti.")
+            tree_sha, an, ae, a_date, cn, ce, c_date, orig_body = parts
+            msg_to_use = f"{clean_title}\n" if cur_sha == sha else orig_body
+
+            ct_args = ["commit-tree", tree_sha]
+            if cur_parent:
+                ct_args.extend(["-p", cur_parent])
+            ct_env = {
+                "GIT_AUTHOR_NAME": an,
+                "GIT_AUTHOR_EMAIL": ae,
+                "GIT_AUTHOR_DATE": a_date,
+                "GIT_COMMITTER_NAME": cn,
+                "GIT_COMMITTER_EMAIL": ce,
+                "GIT_COMMITTER_DATE": c_date,
+            }
+            ct_res = run_git(vault_root, ct_args, input_text=msg_to_use, env_extra=ct_env)
+            if ct_res.returncode != 0:
+                raise RuntimeError(_scrub_secrets(ct_res.stderr or "Errore riscrittura commit"))
+            cur_parent = ct_res.stdout.strip()
+
+        new_tip = cur_parent or old_head
+        upd_res = run_git(vault_root, ["update-ref", f"refs/heads/{branch}", new_tip, old_head])
+        if upd_res.returncode != 0:
+            raise RuntimeError(_scrub_secrets(upd_res.stderr or "Errore aggiornamento branch"))
+
+        if push_remote:
+            push_res = run_git(
+                vault_root,
+                ["push", "--force-with-lease", "origin", branch],
+                timeout=60,
+            )
+            if push_res.returncode != 0:
+                run_git(vault_root, ["update-ref", f"refs/heads/{branch}", old_head, new_tip])
+                err = _scrub_secrets(push_res.stderr or push_res.stdout or "Errore aggiornamento GitHub")
+                raise RuntimeError(err.strip() or "Errore aggiornamento GitHub")
+
+    return {
+        "ok": True,
+        "old_hash": sha,
+        "new_head": new_tip,
+        "title": clean_title,
+        "github": build_github_payload(vault_root),
+    }
+
+
 def build_items_payload(vault_root: Path, category: str, query: str) -> list[dict[str, Any]]:
     index = scan_vault(vault_root)
     q = query.strip().lower()
@@ -1463,6 +1851,8 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.send_json(build_graph_payload(VAULT_ROOT))
         elif path == "/api/lint":
             self.send_json(run_vault_lint(VAULT_ROOT))
+        elif path == "/api/github":
+            self.send_json(build_github_payload(VAULT_ROOT))
         elif path == "/api/jobs":
             with STATE_LOCK:
                 jobs = sorted(JOBS.values(), key=lambda x: x.get("started_ts", 0), reverse=True)[:20]
@@ -1543,6 +1933,10 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.handle_save_reply(data)
         elif path == "/api/capture-url":
             self.handle_capture_url(data)
+        elif path == "/api/github/push":
+            self.handle_github_push(data)
+        elif path == "/api/github/rename":
+            self.handle_github_rename(data)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -1875,6 +2269,23 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
         job = dispatch_agent_job(prompt, f"Cattura URL: {parsed.netloc}", "capture-url")
         self.send_json({"ok": True, "mode": "ai", "job": job})
 
+    def handle_github_push(self, data: dict[str, Any]) -> None:
+        msg = str(data.get("message") or "")
+        try:
+            res = push_current_version(VAULT_ROOT, msg)
+            self.send_json(res)
+        except Exception as exc:
+            self.send_json({"error": _scrub_secrets(str(exc))}, 400)
+
+    def handle_github_rename(self, data: dict[str, Any]) -> None:
+        sha = str(data.get("hash") or "")
+        title = str(data.get("title") or "")
+        try:
+            res = rename_git_version(VAULT_ROOT, sha, title, push_remote=True)
+            self.send_json(res)
+        except Exception as exc:
+            self.send_json({"error": _scrub_secrets(str(exc))}, 400)
+
 
 def run_self_test() -> int:
     passed = 0
@@ -1964,7 +2375,28 @@ def run_self_test() -> int:
         assert "Risposta Test" in (root / "99 - Sistema/Log Conoscenza.md").read_text(encoding="utf-8")
         passed += 1
 
-    print(f"wasdelo brain OS self-test: {passed}/9 PASS")
+        git_dir = Path(tmp) / "MockGitVault"
+        git_dir.mkdir(parents=True, exist_ok=True)
+        run_git(git_dir, ["init", "-b", "main"])
+        run_git(git_dir, ["config", "user.name", "wasdelo"])
+        run_git(git_dir, ["config", "user.email", "wasdelo@users.noreply.github.com"])
+        (git_dir / "Nota1.md").write_text("# Uno\n", encoding="utf-8")
+        run_git(git_dir, ["add", "-A"])
+        run_git(git_dir, ["commit", "-m", "Versione 1"])
+        first_sha = run_git(git_dir, ["rev-parse", "HEAD"]).stdout.strip()
+        (git_dir / "Nota2.md").write_text("# Due\n", encoding="utf-8")
+        run_git(git_dir, ["add", "-A"])
+        run_git(git_dir, ["commit", "-m", "Versione 2"])
+        gh_before = build_github_payload(git_dir)
+        assert gh_before["is_repo"] and gh_before["version_count"] == 2 and gh_before["pending_count"] == 0
+        rename_git_version(git_dir, first_sha, "Versione 1 Rinominata", push_remote=False)
+        gh_after = build_github_payload(git_dir)
+        assert gh_after["version_count"] == 2 and gh_after["pending_count"] == 0
+        assert gh_after["versions"][-1]["title"] == "Versione 1 Rinominata"
+        assert gh_after["versions"][0]["title"] == "Versione 2"
+        passed += 1
+
+    print(f"wasdelo brain OS self-test: {passed}/10 PASS")
     return 0
 
 

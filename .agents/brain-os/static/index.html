@@ -112,6 +112,11 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><line x1="8.2" y1="7.2" x2="15.8" y2="16.8"/><line x1="15.8" y1="7.2" x2="8.2" y2="16.8"/><line x1="8.5" y1="18" x2="15.5" y2="18"/></svg>
             <span>Grafo Concetti</span>
           </button>
+          <button class="nav-item" data-view="github" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+            <span>GitHub</span>
+            <span class="nav-count" id="cnt-github">0</span>
+          </button>
         </div>
 
         <div class="sidebar-status">
@@ -135,6 +140,11 @@
             <span class="dot dot-amber"></span>
             <span>Moodle IED</span>
             <span class="status-val" id="val-moodle">—</span>
+          </div>
+          <div class="status-row">
+            <span class="dot" id="dot-github"></span>
+            <span>GitHub</span>
+            <span class="status-val" id="val-github">—</span>
           </div>
         </div>
       </aside>
@@ -366,6 +376,48 @@
           <div class="graph-canvas-wrap" id="graphCanvasWrap">
             <canvas id="graphCanvas"></canvas>
             <div id="graphTooltip" class="graph-tooltip hidden"></div>
+          </div>
+        </section>
+
+        <!-- GITHUB VERSIONS VIEW -->
+        <section id="view-github" class="view">
+          <div class="list-header">
+            <div>
+              <h2>GitHub · Versioni del Second Brain</h2>
+              <p class="panel-sub">
+                Repository: <a id="ghRepoLink" class="gh-repo-link" href="#" target="_blank" rel="noopener">—</a>
+              </p>
+            </div>
+            <div class="list-tools">
+              <button id="ghRefreshBtn" class="btn btn-secondary btn-sm" type="button">Aggiorna</button>
+            </div>
+          </div>
+
+          <div class="panel gh-upload-panel">
+            <div class="gh-stats-row">
+              <div class="stat-pill"><span>Branch:</span> <strong id="ghBranchPill">—</strong></div>
+              <div class="stat-pill"><span>Stato:</span> <strong id="ghSyncPill">—</strong></div>
+              <div class="stat-pill"><span>Modifiche locali:</span> <strong id="ghPendingPill">0</strong></div>
+              <div class="stat-pill"><span>Versioni:</span> <strong id="ghCountPill">0</strong></div>
+            </div>
+
+            <div class="gh-upload-bar">
+              <input id="ghCommitMsgInput" class="input-compact" type="text" placeholder="Nome della versione (opzionale, es. Appunti Lezione 4 + Note Atomiche)">
+              <button id="ghPushBtn" class="btn btn-primary" type="button">Carica versione corrente</button>
+            </div>
+
+            <div id="ghChangesWrap" class="gh-changes-wrap"></div>
+          </div>
+
+          <div class="panel gh-history-panel">
+            <div class="panel-head">
+              <div>
+                <h3>Versioni caricate</h3>
+                <p class="panel-sub">Visualizza la cronologia delle versioni su GitHub e rinomina un titolo se necessario.</p>
+              </div>
+              <span class="pill-mini" id="ghHistoryCount">0</span>
+            </div>
+            <div id="ghVersionsList" class="gh-versions-list"></div>
           </div>
         </section>
       </main>

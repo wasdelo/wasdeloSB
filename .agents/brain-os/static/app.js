@@ -24,6 +24,11 @@ const state = {
     hovered: null,
     dragging: null,
   },
+  github: {
+    data: null,
+    editingHash: null,
+    busy: false,
+  },
   rec: {
     mediaRecorder: null,
     stream: null,
@@ -134,6 +139,22 @@ function renderOverview(data) {
   const syncDate = data.moodle_last_sync || "Mai";
   $("#val-moodle").textContent = syncDate;
   $("#topMoodleBadge").textContent = syncDate;
+
+  const gh = data.github || {};
+  if ($("#cnt-github")) $("#cnt-github").textContent = gh.version_count ?? 0;
+  if ($("#dot-github") && $("#val-github")) {
+    if (!gh.is_repo || !gh.repo_url) {
+      $("#dot-github").className = "dot dot-red";
+      $("#val-github").textContent = "Locale";
+    } else if (gh.synced) {
+      $("#dot-github").className = "dot dot-green";
+      $("#val-github").textContent = "Sync";
+    } else {
+      $("#dot-github").className = "dot dot-amber";
+      const totalDirty = (gh.pending_count || 0) + (gh.ahead_count || 0);
+      $("#val-github").textContent = totalDirty > 0 ? `${totalDirty} mod.` : "Pronto";
+    }
+  }
 
   renderCoursesGrid(data.courses || []);
   renderProjectsAndRecent(data.projects || [], data.recent_notes || []);
@@ -278,9 +299,10 @@ function switchView(view) {
   $("#sidebar").classList.remove("open");
 
   $("#view-dashboard").classList.toggle("active", view === "dashboard");
-  $("#view-list").classList.toggle("active", !["dashboard", "review", "graph"].includes(view));
+  $("#view-list").classList.toggle("active", !["dashboard", "review", "graph", "github"].includes(view));
   $("#view-review").classList.toggle("active", view === "review");
   $("#view-graph").classList.toggle("active", view === "graph");
+  $("#view-github")?.classList.toggle("active", view === "github");
 
   if (view === "dashboard") return;
   if (view === "review") {
@@ -289,6 +311,10 @@ function switchView(view) {
   }
   if (view === "graph") {
     loadConceptGraph();
+    return;
+  }
+  if (view === "github") {
+    loadGithubView();
     return;
   }
 
@@ -1100,6 +1126,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initModalsAndActions();
   initDelegatedClicks();
   initReviewAndGraphControls();
+  initGithubControls();
   refreshOverview();
 
   setInterval(() => {
@@ -1519,5 +1546,261 @@ function initReviewAndGraphControls() {
       openNoteDrawer(state.graph.dragging.path);
     }
     state.graph.dragging = null;
+  });
+}
+
+/* GitHub Versions Controller */
+async function loadGithubView() {
+  try {
+    const data = await apiGet("/api/github");
+    state.github.data = data;
+    renderGithubView(data);
+  } catch (err) {
+    toast(`Errore caricamento GitHub: ${err.message}`, "error");
+  }
+}
+
+function renderGithubView(data) {
+  const link = $("#ghRepoLink");
+  if (link) {
+    if (data.repo_url) {
+      link.textContent = data.repo_slug || data.repo_url;
+      link.href = data.repo_url;
+      link.style.pointerEvents = "auto";
+    } else {
+      link.textContent = "Nessun remote configurato";
+      link.removeAttribute("href");
+      link.style.pointerEvents = "none";
+    }
+  }
+
+  $("#ghBranchPill").textContent = data.branch || "main";
+  $("#ghPendingPill").textContent = data.pending_count ?? 0;
+  $("#ghCountPill").textContent = data.version_count ?? 0;
+  $("#ghHistoryCount").textContent = data.version_count ?? 0;
+
+  const syncPill = $("#ghSyncPill");
+  if (syncPill) {
+    if (data.synced) {
+      syncPill.textContent = "Allineato";
+      syncPill.style.color = "var(--green)";
+    } else if ((data.pending_count || 0) > 0 || (data.ahead_count || 0) > 0) {
+      syncPill.textContent = "Da caricare";
+      syncPill.style.color = "var(--amber)";
+    } else {
+      syncPill.textContent = "Locale";
+      syncPill.style.color = "var(--text-muted)";
+    }
+  }
+
+  const pushBtn = $("#ghPushBtn");
+  if (pushBtn && !state.github.busy) {
+    const dirtyOrAhead = (data.pending_count || 0) + (data.ahead_count || 0);
+    pushBtn.textContent = dirtyOrAhead > 0
+      ? `Carica versione corrente (${dirtyOrAhead})`
+      : "Carica versione corrente";
+    pushBtn.disabled = !data.is_repo || !data.repo_url;
+  }
+
+  const changesWrap = $("#ghChangesWrap");
+  const changes = data.changes || [];
+  if (!changes.length) {
+    changesWrap.innerHTML = `<div class="gh-clean-msg">Nessuna modifica locale in sospeso: il Second Brain è allineato con l'ultimo commit.</div>`;
+  } else {
+    const shown = changes.slice(0, 14);
+    const extra = changes.length - shown.length;
+    changesWrap.innerHTML = `
+      <div class="gh-changes-title">${changes.length} file pronti da includere nella prossima versione:</div>
+      <div class="gh-changes-list">
+        ${shown
+          .map(
+            (ch) => `
+          <span class="gh-change-chip" title="${escHtml(ch.path)}">
+            <strong>${escHtml(ch.label)}</strong>
+            <span>${escHtml(ch.path)}</span>
+          </span>`
+          )
+          .join("")}
+        ${extra > 0 ? `<span class="gh-change-chip"><strong>+${extra} altri</strong></span>` : ""}
+      </div>
+    `;
+  }
+
+  const list = $("#ghVersionsList");
+  const versions = data.versions || [];
+  if (!versions.length) {
+    list.innerHTML = `<div class="panel-sub">Nessuna versione ancora salvata nella cronologia Git.</div>`;
+    return;
+  }
+
+  list.innerHTML = versions
+    .map((v) => {
+      const isEditing = state.github.editingHash === v.hash;
+      const statusBadge = v.pushed
+        ? `<span class="gh-badge gh-badge-synced">Su GitHub</span>`
+        : `<span class="gh-badge gh-badge-local">Solo locale</span>`;
+      const headBadge = v.is_head
+        ? `<span class="gh-badge gh-badge-head">Attuale</span>`
+        : "";
+
+      if (isEditing) {
+        return `
+          <div class="gh-version-row editing" data-gh-hash="${escHtml(v.hash)}">
+            <div class="gh-rename-form">
+              <input class="input-compact gh-rename-input" type="text" value="${escHtml(v.title)}" maxlength="140" aria-label="Nuovo nome versione">
+              <div class="gh-rename-actions">
+                <button class="btn btn-primary btn-sm" data-gh-save="${escHtml(v.hash)}" type="button">Salva</button>
+                <button class="btn btn-secondary btn-sm" data-gh-cancel type="button">Annulla</button>
+              </div>
+            </div>
+            <div class="gh-version-meta">
+              <span class="gh-sha">${escHtml(v.short_hash)}</span>
+              <span>${escHtml(v.date_fmt)}</span>
+              <span class="gh-note-hint">Aggiorna il titolo sia in locale che su GitHub</span>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="gh-version-row" data-gh-hash="${escHtml(v.hash)}">
+          <div class="gh-version-main">
+            <div class="gh-version-title-line">
+              <span class="gh-version-title">${escHtml(v.title)}</span>
+              ${statusBadge}
+              ${headBadge}
+            </div>
+            <div class="gh-version-meta">
+              <span class="gh-sha">${escHtml(v.short_hash)}</span>
+              <span>${escHtml(v.date_fmt)}</span>
+              <span>${escHtml(v.relative_time)}</span>
+              ${v.stats ? `<span>${escHtml(v.stats)}</span>` : ""}
+            </div>
+          </div>
+          <div class="gh-version-actions">
+            <button class="btn btn-secondary btn-sm" data-gh-rename="${escHtml(v.hash)}" type="button">Rinomina</button>
+            ${
+              v.commit_url
+                ? `<a class="btn btn-secondary btn-sm gh-ext-link" href="${escHtml(v.commit_url)}" target="_blank" rel="noopener">Apri su GitHub</a>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  if (state.github.editingHash) {
+    const inp = list.querySelector(".gh-rename-input");
+    if (inp) {
+      inp.focus();
+      inp.select();
+    }
+  }
+}
+
+async function submitGithubPush() {
+  if (state.github.busy) return;
+  const input = $("#ghCommitMsgInput");
+  const btn = $("#ghPushBtn");
+  const msg = (input?.value || "").trim();
+  state.github.busy = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Caricamento su GitHub…";
+  }
+  try {
+    const res = await apiPost("/api/github/push", { message: msg });
+    if (res.nothing_to_push) {
+      toast(res.message || "GitHub è già aggiornato.", "info");
+    } else {
+      toast(`Versione "${res.commit_title}" caricata su GitHub!`, "success");
+      if (input) input.value = "";
+    }
+    if (res.github) {
+      state.github.data = res.github;
+      renderGithubView(res.github);
+    }
+    refreshOverview();
+  } catch (err) {
+    toast(`Errore push GitHub: ${err.message}`, "error");
+  } finally {
+    state.github.busy = false;
+    if (state.github.data) renderGithubView(state.github.data);
+  }
+}
+
+async function submitGithubRename(sha, newTitle) {
+  if (state.github.busy) return;
+  const clean = (newTitle || "").trim();
+  if (!clean) {
+    toast("Inserisci un titolo valido per rinominare la versione.", "error");
+    return;
+  }
+  state.github.busy = true;
+  const saveBtn = document.querySelector(`[data-gh-save="${sha}"]`);
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Salvataggio…";
+  }
+  try {
+    const res = await apiPost("/api/github/rename", { hash: sha, title: clean });
+    state.github.editingHash = null;
+    toast("Versione rinominata su Git locale e GitHub!", "success");
+    if (res.github) {
+      state.github.data = res.github;
+      renderGithubView(res.github);
+    }
+    refreshOverview();
+  } catch (err) {
+    toast(`Errore rinomina versione: ${err.message}`, "error");
+  } finally {
+    state.github.busy = false;
+    if (state.github.data) renderGithubView(state.github.data);
+  }
+}
+
+function initGithubControls() {
+  $("#ghRefreshBtn")?.addEventListener("click", loadGithubView);
+  $("#ghPushBtn")?.addEventListener("click", submitGithubPush);
+  $("#ghCommitMsgInput")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitGithubPush();
+    }
+  });
+
+  const list = $("#ghVersionsList");
+  list?.addEventListener("click", (e) => {
+    const renameBtn = e.target.closest("[data-gh-rename]");
+    if (renameBtn) {
+      state.github.editingHash = renameBtn.dataset.ghRename;
+      if (state.github.data) renderGithubView(state.github.data);
+      return;
+    }
+    const cancelBtn = e.target.closest("[data-gh-cancel]");
+    if (cancelBtn) {
+      state.github.editingHash = null;
+      if (state.github.data) renderGithubView(state.github.data);
+      return;
+    }
+    const saveBtn = e.target.closest("[data-gh-save]");
+    if (saveBtn) {
+      const row = saveBtn.closest("[data-gh-hash]");
+      const inp = row?.querySelector(".gh-rename-input");
+      submitGithubRename(saveBtn.dataset.ghSave, inp?.value || "");
+    }
+  });
+
+  list?.addEventListener("keydown", (e) => {
+    if (!e.target.classList?.contains("gh-rename-input")) return;
+    const row = e.target.closest("[data-gh-hash]");
+    if (e.key === "Enter" && row) {
+      e.preventDefault();
+      submitGithubRename(row.dataset.ghHash, e.target.value);
+    } else if (e.key === "Escape") {
+      state.github.editingHash = null;
+      if (state.github.data) renderGithubView(state.github.data);
+    }
   });
 }
