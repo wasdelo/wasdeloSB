@@ -73,6 +73,11 @@
             <span>Corsi Master</span>
             <span class="nav-count" id="cnt-courses">0</span>
           </button>
+          <button class="nav-item" data-view="mail" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/></svg>
+            <span>Mail</span>
+            <span class="nav-count" id="cnt-mail">0</span>
+          </button>
           <button class="nav-item" data-view="atomic" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(35 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-35 12 12)"/></svg>
             <span>Note Atomiche</span>
@@ -254,6 +259,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
               <span>Aggiorna da Moodle IED</span>
             </button>
+            <button class="action-chip" id="qaMailSyncBtn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/></svg>
+              <span>Sync Mail IED</span>
+            </button>
             <button class="action-chip" id="qaQuizBtn" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><circle cx="12" cy="12" r="10"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span>Quiz Active Recall</span>
@@ -418,6 +427,30 @@
               <span class="pill-mini" id="ghHistoryCount">0</span>
             </div>
             <div id="ghVersionsList" class="gh-versions-list"></div>
+          </div>
+        </section>
+
+        <!-- MAIL IED READER VIEW -->
+        <section id="view-mail" class="view">
+          <div class="list-header">
+            <div>
+              <h2>Mail · Casella IED</h2>
+              <p class="panel-sub" id="mailMetaSub">Ultimo aggiornamento: —</p>
+            </div>
+            <div class="mail-header-actions">
+              <button id="mailSyncBtn" class="btn btn-primary" type="button">Aggiorna mail</button>
+              <button id="mailRefreshBtn" class="btn btn-secondary btn-sm" type="button">Ricarica</button>
+            </div>
+          </div>
+
+          <div class="mail-toolbar">
+            <input id="mailSearchInput" class="input-compact" type="search" placeholder="Cerca per oggetto, mittente o contenuto…">
+            <div id="mailFilterChips" class="mail-filter-chips"></div>
+          </div>
+
+          <div class="mail-split">
+            <div id="mailListPane" class="panel mail-list-pane"></div>
+            <div id="mailReaderPane" class="panel mail-reader-pane"></div>
           </div>
         </section>
       </main>

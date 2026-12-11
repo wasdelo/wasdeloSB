@@ -605,6 +605,7 @@ def scan_vault(vault_root: Path) -> dict[str, Any]:
             "stem_map": {},
             "courses": [],
             "moodle_last_sync": "",
+            "mail_last_sync": "",
         }
 
     for path in sorted(vault_root.rglob("*")):
@@ -645,6 +646,8 @@ def scan_vault(vault_root: Path) -> dict[str, Any]:
                 category = "daily"
             elif rel.startswith("02 - Aree/"):
                 category = "areas"
+            elif rel.startswith("03 - Risorse/Mail IED/"):
+                category = "mail"
             elif rel.startswith("03 - Risorse/Fonti/"):
                 category = "sources"
             else:
@@ -746,6 +749,10 @@ def scan_vault(vault_root: Path) -> dict[str, Any]:
     moodle_last_sync = (
         str(moodle_note["meta"].get("ultimo_sync", "")) if moodle_note else ""
     )
+    mail_note = notes_by_stem.get("Sync Mail IED")
+    mail_last_sync = (
+        str(mail_note["meta"].get("ultimo_sync", "")) if mail_note else ""
+    )
 
     return {
         "notes": notes,
@@ -753,6 +760,7 @@ def scan_vault(vault_root: Path) -> dict[str, Any]:
         "stem_map": stem_map,
         "courses": courses_summary,
         "moodle_last_sync": moodle_last_sync,
+        "mail_last_sync": mail_last_sync,
     }
 
 
@@ -879,6 +887,7 @@ def build_overview_payload(vault_root: Path) -> dict[str, Any]:
         "lessons": sum(1 for n in notes if n["category"] == "lessons"),
         "handwritten": sum(1 for n in notes if n["category"] == "handwritten"),
         "atomic": sum(1 for n in notes if n["category"] == "atomic"),
+        "mail": sum(1 for n in notes if n["category"] == "mail"),
         "projects": sum(1 for n in notes if n["category"] == "projects"),
         "inbox": sum(1 for n in notes if n["category"] == "inbox"),
         "daily": sum(1 for n in notes if n["category"] == "daily"),
@@ -941,6 +950,7 @@ def build_overview_payload(vault_root: Path) -> dict[str, Any]:
             for a in recent_atts
         ],
         "moodle_last_sync": index["moodle_last_sync"],
+        "mail_last_sync": index["mail_last_sync"],
         "github": build_github_summary(vault_root),
         "system": {
             "ai_connected": bool(find_agentapi()),
@@ -1669,6 +1679,114 @@ def rename_git_version(
     }
 
 
+def parse_mail_note(vault_root: Path, path: Path, stem_map: dict[str, str]) -> dict[str, Any]:
+    raw = path.read_text(encoding="utf-8", errors="ignore")
+    meta, body = parse_frontmatter(raw)
+    rel = unicodedata.normalize("NFC", str(path.relative_to(vault_root)))
+    title = extract_title(body, path.stem)
+    if title.startswith("✉️ "):
+        title = title[len("✉️ ") :].strip()
+    elif title.startswith("✉️"):
+        title = title[len("✉️") :].strip()
+
+    m_content = re.search(
+        r"^##\s+📄\s+Contenuto\s*$([\s\S]*?)(?=^##\s+|\Z)", body, re.MULTILINE
+    )
+    content = m_content.group(1).strip() if m_content else body.strip()
+    snippet = re.sub(r"\s+", " ", content).strip()
+    if len(snippet) > 140:
+        snippet = snippet[:139].rstrip() + "…"
+
+    m_att = re.search(
+        r"^##\s+📎\s+Allegati\s*$([\s\S]*?)(?=^##\s+|\Z)", body, re.MULTILINE
+    )
+    attachments: list[dict[str, Any]] = []
+    if m_att:
+        seen_att: set[str] = set()
+        for fn in extract_wikilinks(m_att.group(1)):
+            nfc_fn = unicodedata.normalize("NFC", fn)
+            if nfc_fn in seen_att:
+                continue
+            seen_att.add(nfc_fn)
+            att_rel = stem_map.get(nfc_fn, "")
+            if not att_rel:
+                fallback = vault_root / "99 - Sistema/Allegati/Mail IED" / nfc_fn
+                if fallback.is_file():
+                    att_rel = unicodedata.normalize("NFC", str(fallback.relative_to(vault_root)))
+            if att_rel:
+                ext = Path(att_rel).suffix.lower()
+                attachments.append(
+                    {
+                        "name": nfc_fn,
+                        "path": att_rel,
+                        "is_pdf": ext == ".pdf",
+                        "is_image": ext in IMAGE_EXTS,
+                    }
+                )
+
+    stato = str(meta.get("stato") or "da-leggere").strip().lower()
+    if stato not in ("letta", "da-leggere"):
+        stato = "da-leggere"
+
+    return {
+        "path": rel,
+        "message_id": str(meta.get("message_id") or ""),
+        "subject": title,
+        "sender": str(meta.get("mittente") or ""),
+        "date": str(meta.get("data") or ""),
+        "category": str(meta.get("categoria") or "Generale"),
+        "stato": stato,
+        "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+        "snippet": snippet,
+        "content": content,
+        "attachments": attachments,
+    }
+
+
+def build_mail_payload(vault_root: Path) -> dict[str, Any]:
+    index = scan_vault(vault_root)
+    mail_dir = vault_root / "03 - Risorse/Mail IED"
+    messages: list[dict[str, Any]] = []
+    if mail_dir.is_dir():
+        for p in sorted(mail_dir.glob("*.md")):
+            messages.append(parse_mail_note(vault_root, p, index["stem_map"]))
+    messages.sort(key=lambda m: (m["date"], m["path"]), reverse=True)
+    unread = sum(1 for m in messages if m["stato"] == "da-leggere")
+    categories = sorted({m["category"] for m in messages if m["category"]})
+    with STATE_LOCK:
+        sync_running = any(
+            j.get("kind") == "mail-sync" and j.get("status") == "running"
+            for j in JOBS.values()
+        )
+    return {
+        "last_sync": index.get("mail_last_sync") or "",
+        "total": len(messages),
+        "unread": unread,
+        "categories": categories,
+        "sync_running": sync_running,
+        "messages": messages,
+    }
+
+
+def update_mail_status(note_path: Path, new_status: str) -> str:
+    if new_status not in ("letta", "da-leggere"):
+        raise ValueError("Stato email non valido.")
+    raw = note_path.read_text(encoding="utf-8")
+    if raw.startswith("---\n"):
+        end_idx = raw.find("\n---", 3)
+        if end_idx != -1:
+            fm = raw[:end_idx]
+            rest = raw[end_idx:]
+            if re.search(r"(?m)^stato:\s*.*$", fm):
+                fm = re.sub(r"(?m)^stato:\s*.*$", f"stato: {new_status}", fm, count=1)
+            else:
+                fm = fm.rstrip() + f"\nstato: {new_status}"
+            note_path.write_text(fm + rest, encoding="utf-8")
+            return new_status
+    note_path.write_text(f"---\nstato: {new_status}\n---\n\n" + raw, encoding="utf-8")
+    return new_status
+
+
 def build_items_payload(vault_root: Path, category: str, query: str) -> list[dict[str, Any]]:
     index = scan_vault(vault_root)
     q = query.strip().lower()
@@ -1881,6 +1999,8 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.send_json(run_vault_lint(VAULT_ROOT))
         elif path == "/api/github":
             self.send_json(build_github_payload(VAULT_ROOT))
+        elif path == "/api/mail":
+            self.send_json(build_mail_payload(VAULT_ROOT))
         elif path == "/api/jobs":
             with STATE_LOCK:
                 jobs = sorted(JOBS.values(), key=lambda x: x.get("started_ts", 0), reverse=True)[:20]
@@ -1929,6 +2049,15 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             )
             job = dispatch_agent_job(prompt, "Sync Moodle IED", "moodle-sync")
             self.send_json({"ok": True, "job": job})
+        elif path == "/api/actions/mail-sync":
+            prompt = (
+                "Esegui la sincronizzazione incrementale della casella Mail IED leggendo e seguendo "
+                "`.agents/skills/sync-mail-ied/SKILL.md`: lancia `python3 \".agents/skills/sync-mail-ied/scripts/sync_mail_ied.py\" --json`, "
+                "segnala eventuali nuove scadenze o allegati in italiano a wasdelo (senza includere password o dati privati) "
+                "e aggiorna `99 - Sistema/Log Conoscenza.md` se ci sono novità."
+            )
+            job = dispatch_agent_job(prompt, "Sync Mail IED", "mail-sync")
+            self.send_json({"ok": True, "job": job})
         elif path == "/api/actions/open-obsidian":
             rel = (data.get("path") or "").strip()
             uri = f"obsidian://open?vault={urllib.parse.quote('Second Brain')}"
@@ -1965,6 +2094,8 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.handle_github_push(data)
         elif path == "/api/github/rename":
             self.handle_github_rename(data)
+        elif path == "/api/mail/mark-read":
+            self.handle_mail_mark_read(data)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -2314,6 +2445,27 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.send_json({"error": _scrub_secrets(str(exc))}, 400)
 
+    def handle_mail_mark_read(self, data: dict[str, Any]) -> None:
+        rel = (data.get("path") or "").strip()
+        new_status = (data.get("status") or "letta").strip().lower()
+        target = safe_vault_path(VAULT_ROOT, rel)
+        if not target or not target.is_file() or not rel.startswith("03 - Risorse/Mail IED/"):
+            self.send_json({"error": "Nota email non trovata"}, 404)
+            return
+        try:
+            updated = update_mail_status(target, new_status)
+            payload = build_mail_payload(VAULT_ROOT)
+            self.send_json(
+                {
+                    "ok": True,
+                    "path": rel,
+                    "stato": updated,
+                    "unread": payload["unread"],
+                }
+            )
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 400)
+
 
 def run_self_test() -> int:
     passed = 0
@@ -2445,7 +2597,24 @@ def run_self_test() -> int:
                     os.environ[k] = old_val
         passed += 1
 
-    print(f"wasdelo brain OS self-test: {passed}/10 PASS")
+        mail_dir = root / "03 - Risorse/Mail IED"
+        mail_dir.mkdir(parents=True, exist_ok=True)
+        mail_note = mail_dir / "2026-12-10 - Test Mail.md"
+        mail_note.write_text(
+            '---\ntipo: mail-ied\nmessage_id: "abc123"\nmittente: "Staff IED"\n'
+            'data: "2026-12-10 09:44"\ncategoria: "Eventi & Workshop"\nstato: da-leggere\n---\n\n'
+            '# ✉️ Test Mail\n\n## 📄 Contenuto\n\nTesto della comunicazione.\n\n'
+            '## 📎 Allegati\n\n- [[Schema.pdf]]\n',
+            encoding="utf-8",
+        )
+        mail_payload = build_mail_payload(root)
+        assert mail_payload["total"] == 1 and mail_payload["unread"] == 1
+        assert mail_payload["messages"][0]["attachments"][0]["is_pdf"] is True
+        update_mail_status(mail_note, "letta")
+        assert build_mail_payload(root)["unread"] == 0
+        passed += 1
+
+    print(f"wasdelo brain OS self-test: {passed}/11 PASS")
     return 0
 
 

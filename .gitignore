@@ -23,3 +23,7 @@ __pycache__/
 *.env
 *.pem
 *.key
+
+# Private IED mailbox imports (local only — never pushed to public GitHub)
+03 - Risorse/Mail IED/
+99 - Sistema/Sync Mail IED.md

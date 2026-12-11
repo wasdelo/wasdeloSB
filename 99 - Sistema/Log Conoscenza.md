@@ -29,3 +29,11 @@ Registro cronologico append-only delle principali operazioni di ingest, distilla
 ## [2026-12-11] backup | Repository GitHub Pubblico (`wasdeloSB`)
 - Inizializzato repository Git locale (`main`) con esclusione degli allegati pesanti (`99 - Sistema/Allegati/`), file di runtime e cache Obsidian in `.gitignore`.
 - Caricato il Second Brain sul repository pubblico GitHub `wasdeloSB` (`https://github.com/wasdelo/wasdeloSB`, 99 file iniziali, ~3.2 MB) con autenticazione salvata nel Portachiavi macOS (`osxkeychain`).
+
+## [2026-12-11] backup | Sync GitHub (Backup Second Brain — 2026-12-11 13:02)
+- Caricata versione corrente su branch `main` da `wasdelo brain OS`.
+
+## [2026-12-11] sync-mail | Collegamento & Acquisizione Mail IED (+19 email, +13 allegati)
+- Collegato account Gmail IED in sola lettura e attivata skill `/sync-mail-ied` + sezione `Mail IED` e bottone `Sync Mail IED` in [[wasdelo brain OS]].
+- Importate **19** comunicazioni IED in `03 - Risorse/Mail IED/` con **13** allegati deduplicati via SHA-256 in `99 - Sistema/Allegati/Mail IED/`, filtrate **9** email (credenziali/sicurezza/promo), esclusi dati privati da GitHub pubblico via `.gitignore`.
+- Attivato controllo automatico periodico ogni 2 ore per i nuovi arrivi.

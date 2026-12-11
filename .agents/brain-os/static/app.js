@@ -29,6 +29,13 @@ const state = {
     editingHash: null,
     busy: false,
   },
+  mail: {
+    data: null,
+    selectedPath: null,
+    filter: "all",
+    query: "",
+    syncing: false,
+  },
   rec: {
     mediaRecorder: null,
     stream: null,
@@ -45,6 +52,7 @@ const state = {
 
 const VIEW_LABELS = {
   courses: ["Corsi del Master", "Hub dei 4 corsi, lezioni, appunti a mano e schemi PDF"],
+  mail: ["Mail IED", "Comunicazioni, avvisi, workshop e allegati importati dalla casella IED"],
   atomic: ["Note Atomiche", "Concetti permanenti distillati e collegati tra i corsi"],
   projects: ["Progetti Attivi", "Dossier, consegne e project work del Master"],
   pdfs: ["Schemi & PDF", "Slide dei corsi, bibliografie e schemi riassuntivi pronti da leggere"],
@@ -122,6 +130,7 @@ async function refreshOverview() {
 function renderOverview(data) {
   const c = data.counts || {};
   $("#cnt-courses").textContent = c.courses ?? 0;
+  if ($("#cnt-mail")) $("#cnt-mail").textContent = c.mail ?? 0;
   $("#cnt-atomic").textContent = c.atomic ?? 0;
   $("#cnt-projects").textContent = c.projects ?? 0;
   $("#cnt-pdfs").textContent = c.pdfs ?? 0;
@@ -277,7 +286,11 @@ function manageJobPolling(jobs) {
         if (!stillRunning) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
+          state.mail.syncing = false;
           refreshOverview();
+          if (state.currentView === "mail") {
+            loadMailView();
+          }
           toast("Operazione AI completata nel Second Brain.", "success");
         }
       } catch {
@@ -299,10 +312,11 @@ function switchView(view) {
   $("#sidebar").classList.remove("open");
 
   $("#view-dashboard").classList.toggle("active", view === "dashboard");
-  $("#view-list").classList.toggle("active", !["dashboard", "review", "graph", "github"].includes(view));
+  $("#view-list").classList.toggle("active", !["dashboard", "review", "graph", "github", "mail"].includes(view));
   $("#view-review").classList.toggle("active", view === "review");
   $("#view-graph").classList.toggle("active", view === "graph");
   $("#view-github")?.classList.toggle("active", view === "github");
+  $("#view-mail")?.classList.toggle("active", view === "mail");
 
   if (view === "dashboard") return;
   if (view === "review") {
@@ -315,6 +329,10 @@ function switchView(view) {
   }
   if (view === "github") {
     loadGithubView();
+    return;
+  }
+  if (view === "mail") {
+    loadMailView();
     return;
   }
 
@@ -880,6 +898,16 @@ async function triggerMoodleSync() {
   }
 }
 
+async function triggerMailSync() {
+  try {
+    await apiPost("/api/actions/mail-sync", {});
+    toast("Sync Mail IED avviato in Antigravity!", "success");
+    refreshOverview();
+  } catch (err) {
+    toast(`Errore avvio Sync Mail IED: ${err.message}`, "error");
+  }
+}
+
 async function triggerChatPreset(preset, prompt = "") {
   try {
     await apiPost("/api/chat", { preset, prompt });
@@ -893,6 +921,7 @@ async function triggerChatPreset(preset, prompt = "") {
 function initModalsAndActions() {
   $("#topMoodleBtn").addEventListener("click", triggerMoodleSync);
   $("#qaMoodleBtn").addEventListener("click", triggerMoodleSync);
+  $("#qaMailSyncBtn")?.addEventListener("click", triggerMailSync);
   $("#openObsidianBtn").addEventListener("click", () => apiPost("/api/actions/open-obsidian", {}));
   $("#refreshAllBtn").addEventListener("click", refreshOverview);
 
@@ -1127,6 +1156,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initDelegatedClicks();
   initReviewAndGraphControls();
   initGithubControls();
+  initMailControls();
   refreshOverview();
 
   setInterval(() => {
@@ -1801,6 +1831,263 @@ function initGithubControls() {
     } else if (e.key === "Escape") {
       state.github.editingHash = null;
       if (state.github.data) renderGithubView(state.github.data);
+    }
+  });
+}
+
+/* Mail IED Reader Controller */
+async function loadMailView() {
+  try {
+    const data = await apiGet("/api/mail");
+    state.mail.data = data;
+    state.mail.syncing = Boolean(data.sync_running);
+    renderMailView();
+  } catch (err) {
+    toast(`Errore caricamento Mail IED: ${err.message}`, "error");
+  }
+}
+
+function getFilteredMailMessages() {
+  const msgs = state.mail.data?.messages || [];
+  const f = state.mail.filter;
+  const q = state.mail.query.trim().toLowerCase();
+  return msgs.filter((m) => {
+    if (f === "unread" && m.stato !== "da-leggere") return false;
+    if (f !== "all" && f !== "unread" && m.category !== f) return false;
+    if (q) {
+      const hay = `${m.subject} ${m.sender} ${m.category} ${m.content}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderMailView() {
+  const data = state.mail.data || { last_sync: "", total: 0, unread: 0, categories: [], messages: [] };
+  const sub = $("#mailMetaSub");
+  if (sub) {
+    sub.textContent = `Ultimo aggiornamento: ${data.last_sync || "Mai"} · ${data.total} email (${data.unread} da leggere)`;
+  }
+  const syncBtn = $("#mailSyncBtn");
+  if (syncBtn) {
+    syncBtn.disabled = state.mail.syncing;
+    syncBtn.textContent = state.mail.syncing ? "Aggiornamento in corso…" : "Aggiorna mail";
+  }
+
+  renderMailFilters(data);
+  const filtered = getFilteredMailMessages();
+  if (!filtered.some((m) => m.path === state.mail.selectedPath)) {
+    state.mail.selectedPath = filtered[0]?.path || null;
+  }
+  renderMailList(filtered);
+  const selected = filtered.find((m) => m.path === state.mail.selectedPath) || null;
+  renderMailReader(selected);
+}
+
+function renderMailFilters(data) {
+  const wrap = $("#mailFilterChips");
+  if (!wrap) return;
+  const chips = [
+    { id: "all", label: `Tutte (${data.total || 0})` },
+    { id: "unread", label: `Da leggere (${data.unread || 0})` },
+    ...(data.categories || []).map((c) => ({ id: c, label: c })),
+  ];
+  wrap.innerHTML = chips
+    .map(
+      (c) => `<button class="legend-chip ${state.mail.filter === c.id ? "active" : ""}" data-mail-filter="${escHtml(c.id)}" type="button">${escHtml(c.label)}</button>`
+    )
+    .join("");
+}
+
+function renderMailList(messages) {
+  const pane = $("#mailListPane");
+  if (!pane) return;
+  if (!messages.length) {
+    pane.innerHTML = `<div class="panel-sub" style="padding:14px;">Nessuna email corrisponde ai filtri selezionati.</div>`;
+    return;
+  }
+  pane.innerHTML = messages
+    .map((m) => {
+      const active = m.path === state.mail.selectedPath ? "active" : "";
+      const unread = m.stato === "da-leggere" ? "unread" : "";
+      const attBadge = m.attachments?.length ? `<span class="pill-mini">${m.attachments.length} all.</span>` : "";
+      const senderShort = (m.sender || "").split("(")[0].trim() || m.sender;
+      const cleanSnippet = (m.snippet || "").replace(/\[cid:[^\]]+\]\s*/gi, "").trim();
+      return `
+        <button class="mail-row ${active} ${unread}" data-mail-path="${escHtml(m.path)}" type="button">
+          <div class="mail-row-top">
+            <span class="mail-sender">${unread ? `<span class="mail-unread-dot"></span>` : ""}${escHtml(senderShort)}</span>
+            <span class="mail-date">${escHtml((m.date || "").slice(0, 10))}</span>
+          </div>
+          <div class="mail-subject">${escHtml(m.subject)}</div>
+          <div class="mail-row-foot">
+            <span class="mail-snippet">${escHtml(cleanSnippet)}</span>
+            ${attBadge}
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function formatMailBody(text) {
+  let clean = String(text || "").replace(/\r\n/g, "\n");
+  clean = clean.replace(/\[https?:\/\/[^\]]+Logo_IED\.png\]<https?:\/\/[^>]+>/gi, "");
+  clean = clean.replace(/\[cid:[^\]]+\]\s*/gi, "");
+  clean = clean.replace(/([^\s<])<((?:https?:\/\/|mailto:)[^>]+)>/gi, "$1 $2");
+  clean = clean.replace(/<((?:https?:\/\/|mailto:)[^>]+)>/gi, "$1");
+  const escaped = escHtml(clean);
+  const linked = escaped.replace(
+    /(https?:\/\/[^\s<)]+)/g,
+    (url) => `<a class="mail-link" href="${url}" target="_blank" rel="noopener">${url}</a>`
+  );
+  return linked
+    .split(/\n{2,}/)
+    .map((blk) => `<p>${blk.trim().replace(/\n/g, "<br>")}</p>`)
+    .filter((p) => p !== "<p></p>")
+    .join("");
+}
+
+function renderMailReader(msg) {
+  const pane = $("#mailReaderPane");
+  if (!pane) return;
+  if (!msg) {
+    pane.innerHTML = `<div class="mail-empty">Seleziona un'email dalla lista a sinistra per leggerla qui.</div>`;
+    return;
+  }
+  const isUnread = msg.stato === "da-leggere";
+  const nextStatus = isUnread ? "letta" : "da-leggere";
+  const toggleLabel = isUnread ? "Segna letta" : "Segna da leggere";
+  const atts = msg.attachments || [];
+
+  const attHtml = atts.length
+    ? `
+      <div class="mail-attachments-section">
+        <h4>Allegati (${atts.length})</h4>
+        <div class="mail-attachments-grid">
+          ${atts
+            .map((a) => {
+              const fileUrl = `/api/file?path=${encodeURIComponent(a.path)}`;
+              if (a.is_image) {
+                return `
+                  <a class="mail-thumb-card" href="${fileUrl}" target="_blank" rel="noopener">
+                    <img src="${fileUrl}" alt="${escHtml(a.name)}" loading="lazy">
+                    <span>${escHtml(a.name)}</span>
+                  </a>
+                `;
+              }
+              if (a.is_pdf) {
+                return `
+                  <button class="mail-pdf-card" data-open-pdf="${escHtml(a.path)}" data-pdf-title="${escHtml(a.name)}" type="button">
+                    <span class="mail-pdf-badge">PDF</span>
+                    <span class="mail-pdf-name">${escHtml(a.name)}</span>
+                  </button>
+                `;
+              }
+              return `
+                <a class="mail-pdf-card" href="${fileUrl}" target="_blank" rel="noopener">
+                  <span class="mail-pdf-badge">FILE</span>
+                  <span class="mail-pdf-name">${escHtml(a.name)}</span>
+                </a>
+              `;
+            })
+            .join("")}
+        </div>
+      </div>
+    `
+    : "";
+
+  pane.innerHTML = `
+    <div class="mail-reader-head">
+      <div>
+        <div class="mail-reader-badges">
+          <span class="cat-tag">${escHtml(msg.category)}</span>
+          <span class="pill-mini">${escHtml(msg.date)}</span>
+          ${isUnread ? `<span class="gh-badge gh-badge-local">Da leggere</span>` : `<span class="gh-badge gh-badge-synced">Letta</span>`}
+        </div>
+        <h3 class="mail-reader-title">${escHtml(msg.subject)}</h3>
+        <div class="mail-reader-sender">Da: <strong>${escHtml(msg.sender)}</strong></div>
+      </div>
+      <div class="mail-reader-actions">
+        <button class="btn btn-secondary btn-sm" data-mail-toggle="${escHtml(nextStatus)}" data-mail-target="${escHtml(msg.path)}" type="button">${toggleLabel}</button>
+        <button class="btn btn-secondary btn-sm" data-mail-obsidian="${escHtml(msg.path)}" type="button">Obsidian</button>
+        <button class="btn btn-secondary btn-sm" data-mail-finder="${escHtml(msg.path)}" type="button">Finder</button>
+      </div>
+    </div>
+    <div class="mail-body">${formatMailBody(msg.content)}</div>
+    ${attHtml}
+  `;
+  pane.scrollTop = 0;
+}
+
+async function selectMailMessage(path) {
+  state.mail.selectedPath = path;
+  const msg = (state.mail.data?.messages || []).find((m) => m.path === path);
+  renderMailView();
+  if (msg && msg.stato === "da-leggere") {
+    await updateMailReadStatus(path, "letta", true);
+  }
+}
+
+async function updateMailReadStatus(path, newStatus, silent = false) {
+  try {
+    const res = await apiPost("/api/mail/mark-read", { path, status: newStatus });
+    const msg = (state.mail.data?.messages || []).find((m) => m.path === path);
+    if (msg) msg.stato = res.stato;
+    if (state.mail.data && typeof res.unread === "number") state.mail.data.unread = res.unread;
+    renderMailView();
+    if (!silent) toast(newStatus === "letta" ? "Email segnata come letta." : "Email segnata da leggere.", "success");
+  } catch (err) {
+    if (!silent) toast(`Errore stato email: ${err.message}`, "error");
+  }
+}
+
+async function triggerMailSyncFromView() {
+  if (state.mail.syncing) return;
+  state.mail.syncing = true;
+  renderMailView();
+  try {
+    await apiPost("/api/actions/mail-sync", {});
+    toast("Controllo nuove email IED avviato…", "success");
+    refreshOverview();
+  } catch (err) {
+    state.mail.syncing = false;
+    renderMailView();
+    toast(`Errore avvio Sync Mail IED: ${err.message}`, "error");
+  }
+}
+
+function initMailControls() {
+  $("#mailSyncBtn")?.addEventListener("click", triggerMailSyncFromView);
+  $("#mailRefreshBtn")?.addEventListener("click", loadMailView);
+  $("#mailSearchInput")?.addEventListener("input", (e) => {
+    state.mail.query = e.target.value;
+    renderMailView();
+  });
+  $("#mailFilterChips")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-mail-filter]");
+    if (!btn) return;
+    state.mail.filter = btn.dataset.mailFilter;
+    renderMailView();
+  });
+  $("#mailListPane")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-mail-path]");
+    if (row) selectMailMessage(row.dataset.mailPath);
+  });
+  $("#mailReaderPane")?.addEventListener("click", (e) => {
+    const toggle = e.target.closest("[data-mail-toggle]");
+    if (toggle) {
+      updateMailReadStatus(toggle.dataset.mailTarget, toggle.dataset.mailToggle, false);
+      return;
+    }
+    const obs = e.target.closest("[data-mail-obsidian]");
+    if (obs) {
+      apiPost("/api/actions/open-obsidian", { path: obs.dataset.mailObsidian });
+      return;
+    }
+    const finder = e.target.closest("[data-mail-finder]");
+    if (finder) {
+      apiPost("/api/actions/reveal-finder", { path: finder.dataset.mailFinder });
     }
   });
 }

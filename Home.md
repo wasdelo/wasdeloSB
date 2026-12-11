@@ -29,7 +29,7 @@ Benvenuto nel tuo Second Brain, **wasdelo**. Questo vault unisce l'organizzazion
 
 ### Pannelli di Controllo & Basi Obsidian
 - 🖥️ **Interfaccia Locale:** [[wasdelo brain OS]] (`http://127.0.0.1:4321`)
-- 🧠 **Profilo AI:** [[Profilo wasdelo]] · 📜 **Log:** [[Log Conoscenza]]
+- 🧠 **Profilo AI:** [[Profilo wasdelo]] · 📜 **Log:** [[Log Conoscenza]] · ✉️ **Posta:** [[Sync Mail IED]]
 - 📊 **Obsidian Bases:** [Dashboard Corsi e Fonti](99%20-%20Sistema/Basi/Dashboard%20Corsi%20e%20Fonti.base) · [Mappa Note Atomiche](99%20-%20Sistema/Basi/Mappa%20Note%20Atomiche.base) · [Progetti e Scadenze](99%20-%20Sistema/Basi/Progetti%20e%20Scadenze.base)
 
 ---

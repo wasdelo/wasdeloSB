@@ -1877,3 +1877,290 @@ kbd {
     justify-content: flex-end;
   }
 }
+
+/* Mail IED 2-Pane Reader View */
+.mail-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mail-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.mail-toolbar .input-compact {
+  width: min(320px, 100%);
+}
+
+.mail-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mail-split {
+  display: grid;
+  grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
+  gap: 14px;
+  height: calc(100vh - 245px);
+  min-height: 480px;
+}
+
+.mail-list-pane,
+.mail-reader-pane {
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.mail-list-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mail-row {
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.mail-row:hover {
+  border-color: var(--border-strong);
+}
+
+.mail-row.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.mail-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.mail-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-hover);
+  flex-shrink: 0;
+}
+
+.mail-date {
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.mail-subject {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-bottom: 4px;
+}
+
+.mail-row.unread .mail-subject {
+  color: var(--text);
+}
+
+.mail-row-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mail-row-foot .pill-mini {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mail-snippet {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-reader-pane {
+  padding: 18px 20px;
+}
+
+.mail-empty {
+  color: var(--text-muted);
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.mail-reader-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.mail-reader-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.mail-reader-title {
+  margin: 0 0 6px 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.mail-reader-sender {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.mail-reader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mail-body {
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.mail-body p {
+  margin: 0 0 11px 0;
+}
+
+.mail-link {
+  color: var(--accent-hover);
+  text-decoration: none;
+}
+
+.mail-link:hover {
+  text-decoration: underline;
+}
+
+.mail-attachments-section {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.mail-attachments-section h4 {
+  margin: 0 0 10px 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.mail-attachments-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.mail-thumb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.mail-thumb-card img {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.mail-thumb-card span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-pdf-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.mail-pdf-card:hover,
+.mail-thumb-card:hover {
+  border-color: var(--accent);
+}
+
+.mail-pdf-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  flex-shrink: 0;
+}
+
+.mail-pdf-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .mail-split {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .mail-list-pane {
+    max-height: 320px;
+  }
+}
