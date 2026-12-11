@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+**/.DS_Store
+._*
+
+# Obsidian local UI/cache state
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/graph.json
+.obsidian/cache
+
+# Heavy attachments excluded per wasdelo choice (kept local only)
+99 - Sistema/Allegati/
+
+# Local agent runtime & Python bytecode
+.agents/brain-os/.runtime/
+__pycache__/
+*.py[cod]
+
+# Defense-in-depth: never commit secrets or env files
+.env
+.env.*
+*.env
+*.pem
+*.key

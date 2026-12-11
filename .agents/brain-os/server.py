@@ -1,0 +1,2006 @@
+#!/usr/bin/env python3
+"""wasdelo brain OS — Local Control Panel sidecar for wasdelo's Second Brain."""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import hashlib
+import html
+import importlib.util
+import json
+import mimetypes
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+
+HOST = os.environ.get("WASDELO_UI_HOST", "127.0.0.1")
+PORT = int(os.environ.get("WASDELO_UI_PORT", "4321"))
+DEFAULT_VAULT = Path(__file__).resolve().parents[2]
+VAULT_ROOT = Path(
+    os.environ.get("SECOND_BRAIN_VAULT", str(DEFAULT_VAULT))
+).resolve()
+DATA_DIR = Path(
+    os.environ.get(
+        "WASDELO_UI_DATA_DIR",
+        os.environ.get(
+            "ANTIGRAVITY_EXECUTABLE_DATA_DIR",
+            str(Path(__file__).resolve().parent / ".runtime"),
+        ),
+    )
+)
+STATE_FILE = DATA_DIR / "state.json"
+PID_FILE = DATA_DIR / "server.pid"
+HEARTBEAT_FILE = DATA_DIR / "workspace_heartbeat"
+PAUSED_FILE = DATA_DIR / "paused"
+IDLE_TIMEOUT_SEC = int(os.environ.get("WASDELO_IDLE_TIMEOUT", "900"))
+BRAIN_DIR = Path.home() / ".gemini/antigravity/brain"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+FFMPEG_BIN = Path.home() / ".local/bin/ffmpeg"
+SIPS_BIN = Path("/usr/bin/sips")
+MAX_BODY_BYTES = 60 * 1024 * 1024
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp", ".tif", ".tiff"}
+CONVERT_IMG_EXTS = {".heic", ".heif", ".tif", ".tiff"}
+AUDIO_EXTS = {".m4a", ".mp3", ".webm", ".wav", ".ogg", ".aac"}
+WIKILINK_RE = re.compile(r"\[\[([^\[\]|#]+)(?:#[^\[\]|]+)?(?:\|([^\[\]]+))?\]\]")
+
+STATE_LOCK = threading.Lock()
+JOBS: dict[str, dict[str, Any]] = {}
+LAST_ACTIVITY_TS = time.time()
+
+COURSE_DEST_MAP = {
+    "Marketing Culturale": "Fondamenti di Marketing Culturale",
+    "Diritto dell'Informazione": "Diritto dell'Informazione e della Comunicazione Digitale",
+    "Metodologia Progettuale": "Metodologia Progettuale della Comunicazione Visiva",
+    "Storia della Comunicazione Sociale": "Elementi di Storia della Comunicazione Sociale",
+}
+
+
+def now_iso() -> str:
+    return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def today_iso() -> str:
+    return dt.date.today().strftime("%Y-%m-%d")
+
+
+def sanitize_filename(name: str) -> str:
+    cleaned = unicodedata.normalize("NFC", name or "allegato")
+    cleaned = re.sub(r"[\x00-\x1f]", "", cleaned)
+    cleaned = re.sub(r'[:/\\?*<>|"]', "_", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or "allegato"
+
+
+def make_slug(text: str, default: str = "Nota WebUI") -> str:
+    s = unicodedata.normalize("NFC", text or default)
+    s = re.sub(r"[\r\n]+", " ", s)
+    s = re.sub(r'[:/\\?*<>|"#\[\]`]', " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > 54:
+        s = s[:54].rstrip()
+    return s or default
+
+
+def safe_vault_path(vault_root: Path, rel_path: str) -> Path | None:
+    if not rel_path:
+        return None
+    normalized = unicodedata.normalize("NFC", rel_path).strip().lstrip("/")
+    if not normalized or "\x00" in normalized:
+        return None
+    parts = Path(normalized).parts
+    if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
+        return None
+    try:
+        candidate = (vault_root / normalized).resolve()
+        root_resolved = vault_root.resolve()
+        if not candidate.is_relative_to(root_resolved) or candidate == root_resolved:
+            return None
+        return candidate
+    except OSError:
+        return None
+
+
+def unique_dest_path(directory: Path, filename: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    p = Path(filename)
+    stem, ext = p.stem, p.suffix
+    candidate = directory / filename
+    idx = 1
+    while candidate.exists():
+        candidate = directory / f"{stem} ({idx}){ext}"
+        idx += 1
+    return candidate
+
+
+def sha256_file(path: Path) -> str | None:
+    try:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def find_duplicate_attachment(vault_root: Path, target_hex: str) -> str | None:
+    att_root = vault_root / "99 - Sistema/Allegati"
+    if not att_root.is_dir():
+        return None
+    for item in sorted(att_root.rglob("*")):
+        if any(part.startswith(".") for part in item.relative_to(vault_root).parts):
+            continue
+        if not item.is_file():
+            continue
+        digest = sha256_file(item)
+        if digest and digest == target_hex:
+            return unicodedata.normalize("NFC", str(item.relative_to(vault_root)))
+    return None
+
+
+def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    if not text.startswith("---"):
+        return {}, text
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+
+    end_idx = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return {}, text
+
+    meta: dict[str, Any] = {}
+    current_list_key: str | None = None
+    for raw_line in lines[1:end_idx]:
+        line = raw_line.rstrip("\r\n")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        list_match = re.match(r"^\s*-\s+(.*)$", line)
+        if list_match and current_list_key:
+            val = list_match.group(1).strip().strip('"').strip("'")
+            meta.setdefault(current_list_key, []).append(val)
+            continue
+        kv_match = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", line)
+        if kv_match:
+            key, val = kv_match.group(1), kv_match.group(2).strip()
+            if val == "":
+                meta[key] = []
+                current_list_key = key
+            else:
+                current_list_key = None
+                if (val.startswith('"') and val.endswith('"')) or (
+                    val.startswith("'") and val.endswith("'")
+                ):
+                    val = val[1:-1]
+                meta[key] = val
+
+    body = "".join(lines[end_idx + 1 :])
+    return meta, body
+
+
+def extract_title(body: str, fallback: str) -> str:
+    for line in body.splitlines():
+        m = re.match(r"^#\s+(.+)$", line.strip())
+        if m:
+            return m.group(1).strip()
+    return fallback
+
+
+def extract_excerpt(body: str, max_len: int = 160) -> str:
+    for line in body.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or s.startswith("---") or s.startswith("![["):
+            continue
+        s = re.sub(r"^>\s*(\[![^\]]+\]\s*)?", "", s)
+        s = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", lambda m: m.group(2) or m.group(1), s)
+        s = re.sub(r"[`*_]", "", s).strip()
+        if s:
+            return (s[:max_len] + "…") if len(s) > max_len else s
+    return ""
+
+
+def extract_wikilinks(text: str) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for match in WIKILINK_RE.finditer(text):
+        target = unicodedata.normalize("NFC", match.group(1).strip())
+        if target and target not in seen:
+            seen.add(target)
+            ordered.append(target)
+    return ordered
+
+
+def load_state() -> dict[str, Any]:
+    default = {"active_conversation_id": "", "jobs": []}
+    if not STATE_FILE.is_file():
+        return default
+    try:
+        obj = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if isinstance(obj, dict):
+            obj.setdefault("active_conversation_id", "")
+            obj.setdefault("jobs", [])
+            return obj
+    except Exception:
+        pass
+    return default
+
+
+def save_state_unlocked(state: dict[str, Any]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(DATA_DIR, 0o700)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(STATE_FILE)
+
+
+def mark_activity() -> float:
+    global LAST_ACTIVITY_TS
+    now = time.time()
+    with STATE_LOCK:
+        LAST_ACTIVITY_TS = now
+    return now
+
+
+def effective_last_activity(heartbeat_file: Path | None = None) -> float:
+    hb = heartbeat_file if heartbeat_file is not None else HEARTBEAT_FILE
+    with STATE_LOCK:
+        ts = LAST_ACTIVITY_TS
+    try:
+        if hb.is_file():
+            ts = max(ts, hb.stat().st_mtime)
+    except OSError:
+        pass
+    return ts
+
+
+def has_running_jobs() -> bool:
+    with STATE_LOCK:
+        return any(j.get("status") == "running" for j in JOBS.values())
+
+
+def write_pid_file() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(DATA_DIR, 0o700)
+    tmp = PID_FILE.with_suffix(".tmp")
+    tmp.write_text(str(os.getpid()), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(PID_FILE)
+
+
+def remove_pid_file() -> None:
+    try:
+        if PID_FILE.is_file() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            PID_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def idle_watchdog(server: ThreadingHTTPServer, stop_event: threading.Event) -> None:
+    if IDLE_TIMEOUT_SEC <= 0:
+        return
+    while not stop_event.wait(15.0):
+        if has_running_jobs():
+            mark_activity()
+            continue
+        idle_for = time.time() - effective_last_activity()
+        if idle_for >= IDLE_TIMEOUT_SEC:
+            print(
+                "[wasdelo brain OS] Idle timeout reached; shutting down cleanly.",
+                file=sys.stderr,
+                flush=True,
+            )
+            server.shutdown()
+            return
+
+
+def init_jobs_from_state() -> None:
+    with STATE_LOCK:
+        state = load_state()
+        for job in state.get("jobs", [])[-30:]:
+            if isinstance(job, dict) and job.get("id"):
+                if job.get("status") == "running":
+                    job["status"] = "interrupted"
+                JOBS[job["id"]] = job
+
+
+def persist_job(job: dict[str, Any]) -> None:
+    with STATE_LOCK:
+        JOBS[job["id"]] = dict(job)
+        state = load_state()
+        ordered = sorted(JOBS.values(), key=lambda x: x.get("started_ts", 0))[-30:]
+        state["jobs"] = ordered
+        save_state_unlocked(state)
+
+
+def find_agentapi() -> str | None:
+    for entry in (os.environ.get("PATH") or "").split(":"):
+        if not entry:
+            continue
+        cand = Path(entry) / "agentapi"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    fallback = Path.home() / ".gemini/antigravity/bin/agentapi"
+    if fallback.is_file() and os.access(fallback, os.X_OK):
+        return str(fallback)
+    return None
+
+
+def is_telegram_running() -> bool:
+    try:
+        res = subprocess.run(
+            ["/usr/bin/pgrep", "-f", "telegram-second-brain/bot.pl"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def transcript_path_for(conv_id: str) -> Path | None:
+    if not conv_id:
+        return None
+    full = BRAIN_DIR / conv_id / ".system_generated/logs/transcript_full.jsonl"
+    if full.is_file():
+        return full
+    compact = BRAIN_DIR / conv_id / ".system_generated/logs/transcript.jsonl"
+    if compact.is_file():
+        return compact
+    return None
+
+
+def get_max_step_index(conv_id: str) -> int:
+    path = transcript_path_for(conv_id)
+    if not path:
+        return -1
+    max_idx = -1
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict) and isinstance(obj.get("step_index"), int):
+                    max_idx = max(max_idx, obj["step_index"])
+    except OSError:
+        pass
+    return max_idx
+
+
+def extract_latest_reply(path: Path, min_step_idx: int) -> tuple[str | None, int, int]:
+    reply: str | None = None
+    reply_idx = -1
+    max_idx = -1
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                idx = obj.get("step_index")
+                if isinstance(idx, int):
+                    max_idx = max(max_idx, idx)
+                if (
+                    obj.get("type") == "PLANNER_RESPONSE"
+                    and isinstance(idx, int)
+                    and idx > min_step_idx
+                    and obj.get("status") == "DONE"
+                ):
+                    tc = obj.get("tool_calls")
+                    if isinstance(tc, list) and len(tc) > 0:
+                        continue
+                    content = obj.get("content")
+                    if isinstance(content, str) and content.strip():
+                        reply = content
+                        reply_idx = idx
+    except OSError:
+        pass
+    return reply, reply_idx, max_idx
+
+
+def get_conversation_run_state(conv_id: str) -> str | None:
+    ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "")
+    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "")
+    if not ls_addr or not csrf or not conv_id:
+        return None
+    url = f"http://{ls_addr}/product.v1.ConversationService/GetConversation"
+    payload = json.dumps({"conversationId": conv_id}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1",
+            "x-antigravity-csrf-token": csrf,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+        obj = json.loads(raw)
+        rs = (obj.get("conversation") or {}).get("state", {}).get("runState") or (
+            obj.get("state") or {}
+        ).get("runState")
+        if isinstance(rs, str) and rs:
+            return rs
+        m = re.search(r'"runState"\s*:\s*"([^"]+)"', raw)
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
+
+def dispatch_agent_job(prompt: str, label: str, kind: str) -> dict[str, Any]:
+    job_id = str(uuid.uuid4())[:8]
+    started_ts = time.time()
+    job: dict[str, Any] = {
+        "id": job_id,
+        "kind": kind,
+        "label": label,
+        "status": "running",
+        "started_at": now_iso(),
+        "started_ts": started_ts,
+        "finished_at": None,
+        "elapsed": 0,
+        "conversation_id": "",
+        "reply": "",
+        "error": "",
+    }
+    agentapi = find_agentapi()
+    if not agentapi:
+        job["status"] = "error"
+        job["error"] = "agentapi non trovato nel sistema."
+        job["finished_at"] = now_iso()
+        persist_job(job)
+        return job
+
+    persist_job(job)
+
+    def worker() -> None:
+        conv_id = ""
+        prev_step_idx = -1
+        with STATE_LOCK:
+            state = load_state()
+            conv_id = state.get("active_conversation_id") or ""
+
+        sent = False
+        if conv_id:
+            prev_step_idx = get_max_step_index(conv_id)
+            res = subprocess.run(
+                [agentapi, "send-message", "--as-user", conv_id, prompt],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0:
+                sent = True
+            else:
+                conv_id = ""
+
+        if not sent:
+            res = subprocess.run(
+                [agentapi, "new-conversation", "--title=wasdelo brain OS", prompt],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                job["status"] = "error"
+                job["error"] = f"agentapi fallito ({res.returncode}): {res.stderr.strip() or res.stdout.strip()}"
+                job["finished_at"] = now_iso()
+                job["elapsed"] = round(time.time() - started_ts, 1)
+                persist_job(job)
+                return
+            out = f"{res.stdout}\n{res.stderr}"
+            m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", out, re.I)
+            if not m:
+                job["status"] = "error"
+                job["error"] = f"Impossibile leggere conversationId: {out.strip()}"
+                job["finished_at"] = now_iso()
+                job["elapsed"] = round(time.time() - started_ts, 1)
+                persist_job(job)
+                return
+            conv_id = m.group(1).lower()
+            prev_step_idx = -1
+            with STATE_LOCK:
+                state = load_state()
+                state["active_conversation_id"] = conv_id
+                save_state_unlocked(state)
+
+        job["conversation_id"] = conv_id
+        persist_job(job)
+
+        timeout_sec = 360
+        last_seen_idx = -1
+        stable_since = 0.0
+        while (time.time() - started_ts) < timeout_sec:
+            time.sleep(1.5)
+            tpath = transcript_path_for(conv_id)
+            reply, reply_idx, max_idx = (
+                extract_latest_reply(tpath, prev_step_idx) if tpath else (None, -1, -1)
+            )
+            run_state = get_conversation_run_state(conv_id)
+            elapsed = time.time() - started_ts
+            job["elapsed"] = round(elapsed, 1)
+
+            if reply and run_state and "IDLE" in run_state.upper() and elapsed >= 2:
+                job["status"] = "done"
+                job["reply"] = reply
+                job["finished_at"] = now_iso()
+                persist_job(job)
+                return
+
+            if (
+                reply
+                and reply_idx >= 0
+                and reply_idx == max_idx
+                and (not run_state or "RUNNING" not in run_state.upper())
+            ):
+                if reply_idx != last_seen_idx:
+                    last_seen_idx = reply_idx
+                    stable_since = time.time()
+                elif (time.time() - stable_since) >= 2.0:
+                    job["status"] = "done"
+                    job["reply"] = reply
+                    job["finished_at"] = now_iso()
+                    persist_job(job)
+                    return
+            else:
+                last_seen_idx = -1
+
+            if run_state and "IDLE" in run_state.upper() and elapsed >= 8 and not reply:
+                job["status"] = "done"
+                job["reply"] = f"Operazione completata in Antigravity (sessione {conv_id})."
+                job["finished_at"] = now_iso()
+                persist_job(job)
+                return
+
+        job["status"] = "timeout"
+        job["reply"] = (
+            f"L'agente sta ancora lavorando sulla richiesta in Antigravity (sessione {conv_id})."
+        )
+        job["finished_at"] = now_iso()
+        persist_job(job)
+
+    threading.Thread(target=worker, daemon=True).start()
+    return job
+
+
+def scan_vault(vault_root: Path) -> dict[str, Any]:
+    notes: list[dict[str, Any]] = []
+    attachments: list[dict[str, Any]] = []
+    stem_map: dict[str, str] = {}
+
+    if not vault_root.is_dir():
+        return {
+            "notes": [],
+            "attachments": [],
+            "stem_map": {},
+            "courses": [],
+            "moodle_last_sync": "",
+        }
+
+    for path in sorted(vault_root.rglob("*")):
+        rel_obj = path.relative_to(vault_root)
+        if any(part.startswith(".") for part in rel_obj.parts):
+            continue
+        if not path.is_file():
+            continue
+
+        rel = unicodedata.normalize("NFC", str(rel_obj))
+        stat = path.stat()
+        mtime = stat.st_mtime
+        mtime_str = dt.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+        ext = path.suffix.lower()
+
+        if ext == ".md":
+            raw = path.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw)
+            title = extract_title(body, path.stem)
+            excerpt = extract_excerpt(body)
+            wikilinks = extract_wikilinks(raw)
+            stem_nfc = unicodedata.normalize("NFC", path.stem)
+            stem_map.setdefault(stem_nfc, rel)
+
+            if rel.startswith("03 - Risorse/Fonti/Corso - "):
+                category = "courses"
+            elif rel.startswith("03 - Risorse/Fonti/Appunti a mano - "):
+                category = "handwritten"
+            elif rel.startswith("03 - Risorse/Fonti/Lezione "):
+                category = "lessons"
+            elif rel.startswith("03 - Risorse/Note Atomiche/"):
+                category = "atomic"
+            elif rel.startswith("01 - Progetti/") and path.name != "Indice Progetti.md":
+                category = "projects"
+            elif rel.startswith("00 - Inbox/"):
+                category = "inbox"
+            elif rel.startswith("05 - Daily/"):
+                category = "daily"
+            elif rel.startswith("02 - Aree/"):
+                category = "areas"
+            elif rel.startswith("03 - Risorse/Fonti/"):
+                category = "sources"
+            else:
+                category = "system"
+
+            notes.append(
+                {
+                    "type": "note",
+                    "category": category,
+                    "path": rel,
+                    "name": path.name,
+                    "stem": stem_nfc,
+                    "title": title,
+                    "excerpt": excerpt,
+                    "meta": meta,
+                    "tags": meta.get("tags", []) if isinstance(meta.get("tags"), list) else [],
+                    "wikilinks": wikilinks,
+                    "mtime": mtime,
+                    "mtime_str": mtime_str,
+                    "size": stat.st_size,
+                }
+            )
+        else:
+            name_nfc = unicodedata.normalize("NFC", path.name)
+            if rel.startswith("99 - Sistema/Allegati/"):
+                stem_map.setdefault(name_nfc, rel)
+            else:
+                stem_map.setdefault(name_nfc, rel)
+
+            kind = "other"
+            if ext == ".pdf":
+                kind = "pdfs"
+            elif ext in AUDIO_EXTS or rel.startswith("99 - Sistema/Allegati/Registrazioni/"):
+                kind = "recordings"
+            elif ext in IMAGE_EXTS:
+                kind = "images"
+
+            attachments.append(
+                {
+                    "type": "attachment",
+                    "category": kind,
+                    "path": rel,
+                    "name": name_nfc,
+                    "title": path.stem,
+                    "ext": ext,
+                    "folder": str(rel_obj.parent),
+                    "mtime": mtime,
+                    "mtime_str": mtime_str,
+                    "size": stat.st_size,
+                }
+            )
+
+    notes_by_stem = {n["stem"]: n for n in notes}
+    pdfs_by_name = {a["name"]: a for a in attachments if a["category"] == "pdfs"}
+
+    courses_summary: list[dict[str, Any]] = []
+    for c in [n for n in notes if n["category"] == "courses"]:
+        links = c["wikilinks"]
+        linked_lessons = [
+            {"title": notes_by_stem[l]["title"], "path": notes_by_stem[l]["path"]}
+            for l in links
+            if l in notes_by_stem and notes_by_stem[l]["category"] == "lessons"
+        ]
+        linked_handwritten = [
+            {"title": notes_by_stem[l]["title"], "path": notes_by_stem[l]["path"]}
+            for l in links
+            if l in notes_by_stem and notes_by_stem[l]["category"] == "handwritten"
+        ]
+        linked_atomic = [
+            {"title": notes_by_stem[l]["title"], "path": notes_by_stem[l]["path"]}
+            for l in links
+            if l in notes_by_stem and notes_by_stem[l]["category"] == "atomic"
+        ]
+        linked_pdfs = [
+            {"title": pdfs_by_name[l]["name"], "path": pdfs_by_name[l]["path"]}
+            for l in links
+            if l in pdfs_by_name
+        ]
+        schema_pdf = next(
+            (p for p in linked_pdfs if "schema" in p["title"].lower()), None
+        )
+        courses_summary.append(
+            {
+                "title": c["title"].replace("Corso — ", ""),
+                "stem": c["stem"],
+                "path": c["path"],
+                "docente": c["meta"].get("docente_o_piattaforma", ""),
+                "modulo": c["meta"].get("modulo", ""),
+                "moodle_url": c["meta"].get("moodle_url", ""),
+                "lessons": linked_lessons,
+                "handwritten": linked_handwritten,
+                "atomic": linked_atomic,
+                "pdfs": linked_pdfs,
+                "schema_pdf": schema_pdf,
+            }
+        )
+
+    moodle_note = notes_by_stem.get("Sync Moodle IED")
+    moodle_last_sync = (
+        str(moodle_note["meta"].get("ultimo_sync", "")) if moodle_note else ""
+    )
+
+    return {
+        "notes": notes,
+        "attachments": attachments,
+        "stem_map": stem_map,
+        "courses": courses_summary,
+        "moodle_last_sync": moodle_last_sync,
+    }
+
+
+def maybe_convert_image(tmp_path: Path, clean_name: str) -> tuple[Path, str]:
+    ext = Path(clean_name).suffix.lower()
+    if ext not in CONVERT_IMG_EXTS or not SIPS_BIN.is_file():
+        return tmp_path, clean_name
+    stem = Path(clean_name).stem
+    out_name = f"{stem}.jpg"
+    out_path = tmp_path.with_name(f"{tmp_path.stem}_conv.jpg")
+    res = subprocess.run(
+        [str(SIPS_BIN), "-s", "format", "jpeg", "-s", "formatOptions", "90", str(tmp_path), "--out", str(out_path)],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0:
+        tmp_path.unlink(missing_ok=True)
+        return out_path, out_name
+    out_path.unlink(missing_ok=True)
+    return tmp_path, clean_name
+
+
+def maybe_transcode_audio(tmp_path: Path, clean_name: str) -> tuple[Path, str]:
+    ext = Path(clean_name).suffix.lower()
+    if ext == ".m4a" or not FFMPEG_BIN.is_file():
+        return tmp_path, clean_name
+    stem = Path(clean_name).stem
+    out_name = f"{stem}.m4a"
+    out_path = tmp_path.with_name(f"{tmp_path.stem}_conv.m4a")
+    res = subprocess.run(
+        [str(FFMPEG_BIN), "-y", "-i", str(tmp_path), "-c:a", "aac", "-b:a", "96k", "-ac", "1", str(out_path)],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0:
+        tmp_path.unlink(missing_ok=True)
+        return out_path, out_name
+    out_path.unlink(missing_ok=True)
+    return tmp_path, clean_name
+
+
+def create_inbox_capture_note(
+    vault_root: Path,
+    title: str,
+    body_text: str,
+    attachment_names: list[str] | None = None,
+    source_tag: str = "fonte/web-ui",
+) -> str:
+    inbox_dir = vault_root / "00 - Inbox"
+    inbox_dir.mkdir(parents=True, exist_ok=True)
+    ts_prefix = dt.datetime.now().strftime("%Y-%m-%d_%H%M")
+    slug = make_slug(title, "Cattura WebUI")
+    note_path = unique_dest_path(inbox_dir, f"{ts_prefix} - {slug}.md")
+    lines = [
+        "---",
+        "tipo: inbox",
+        "stato: bozza",
+        f"creato: {today_iso()}",
+        "tags:",
+        f"  - {source_tag}",
+        "  - stato/da-distillare",
+        "---",
+        "",
+        f"# {title}",
+        "",
+    ]
+    if attachment_names:
+        lines.append("## Allegati")
+        for att in attachment_names:
+            lines.append(f"- ![[{att}]]")
+        lines.append("")
+    lines.append("## Contenuto")
+    lines.append(body_text.strip() if body_text.strip() else "*(cattura rapida da wasdelo brain OS)*")
+    lines.append("")
+    note_path.write_text("\n".join(lines), encoding="utf-8")
+    return unicodedata.normalize("NFC", str(note_path.relative_to(vault_root)))
+
+
+def save_or_append_daily(vault_root: Path, title: str, body_text: str) -> str:
+    daily_dir = vault_root / "05 - Daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    day = today_iso()
+    daily_path = daily_dir / f"{day}.md"
+    entry = f"\n- **{title}** ({dt.datetime.now().strftime('%H:%M')}): {body_text.strip()}" if body_text.strip() else f"\n- **{title}** ({dt.datetime.now().strftime('%H:%M')})"
+
+    if daily_path.is_file():
+        existing = daily_path.read_text(encoding="utf-8")
+        if "## 📝 Note e catture del giorno" in existing:
+            updated = existing.rstrip() + entry + "\n"
+        else:
+            updated = existing.rstrip() + "\n\n## 📝 Note e catture del giorno" + entry + "\n"
+        daily_path.write_text(updated, encoding="utf-8")
+    else:
+        content = "\n".join(
+            [
+                "---",
+                "tipo: daily",
+                f"data: {day}",
+                "tags:",
+                "  - daily",
+                "---",
+                "",
+                f"# Daily — {day}",
+                "",
+                "## 🎯 Priorità di oggi",
+                "- [ ] ",
+                "",
+                "## 📝 Note e catture del giorno",
+                entry.lstrip("\n"),
+                "",
+            ]
+        )
+        daily_path.write_text(content, encoding="utf-8")
+    return unicodedata.normalize("NFC", str(daily_path.relative_to(vault_root)))
+
+
+def build_overview_payload(vault_root: Path) -> dict[str, Any]:
+    index = scan_vault(vault_root)
+    notes = index["notes"]
+    atts = index["attachments"]
+
+    counts = {
+        "courses": len(index["courses"]),
+        "lessons": sum(1 for n in notes if n["category"] == "lessons"),
+        "handwritten": sum(1 for n in notes if n["category"] == "handwritten"),
+        "atomic": sum(1 for n in notes if n["category"] == "atomic"),
+        "projects": sum(1 for n in notes if n["category"] == "projects"),
+        "inbox": sum(1 for n in notes if n["category"] == "inbox"),
+        "daily": sum(1 for n in notes if n["category"] == "daily"),
+        "pdfs": sum(1 for a in atts if a["category"] == "pdfs"),
+        "recordings": sum(1 for a in atts if a["category"] == "recordings"),
+    }
+
+    recent_notes = sorted(notes, key=lambda n: n["mtime"], reverse=True)[:12]
+    recent_atts = sorted(atts, key=lambda a: a["mtime"], reverse=True)[:8]
+    projects = [
+        {
+            "title": n["title"],
+            "path": n["path"],
+            "excerpt": n["excerpt"],
+            "scadenza": n["meta"].get("scadenza", ""),
+            "stato": n["meta"].get("stato", ""),
+            "mtime_str": n["mtime_str"],
+        }
+        for n in notes
+        if n["category"] == "projects"
+    ]
+
+    with STATE_LOCK:
+        jobs = sorted(JOBS.values(), key=lambda x: x.get("started_ts", 0), reverse=True)[:15]
+
+    today = today_iso()
+    review_due_cnt = 0
+    for n in notes:
+        if n["category"] == "atomic":
+            nxt = str(n["meta"].get("prossimo_ripasso") or "").strip()
+            if not nxt or nxt <= today:
+                review_due_cnt += 1
+    counts["review_due"] = review_due_cnt
+
+    return {
+        "brand": "wasdelo brain OS",
+        "vault_root": str(vault_root),
+        "today": today_iso(),
+        "counts": counts,
+        "courses": index["courses"],
+        "projects": projects,
+        "recent_notes": [
+            {
+                "title": n["title"],
+                "path": n["path"],
+                "category": n["category"],
+                "excerpt": n["excerpt"],
+                "mtime_str": n["mtime_str"],
+            }
+            for n in recent_notes
+        ],
+        "recent_attachments": [
+            {
+                "title": a["name"],
+                "path": a["path"],
+                "category": a["category"],
+                "mtime_str": a["mtime_str"],
+                "size": a["size"],
+            }
+            for a in recent_atts
+        ],
+        "moodle_last_sync": index["moodle_last_sync"],
+        "system": {
+            "ai_connected": bool(find_agentapi()),
+            "telegram_running": is_telegram_running(),
+            "ffmpeg_available": FFMPEG_BIN.is_file(),
+            "sips_available": SIPS_BIN.is_file(),
+        },
+        "jobs": jobs,
+    }
+
+
+def append_knowledge_log(vault_root: Path, kind: str, title: str, detail: str) -> None:
+    log_path = vault_root / "99 - Sistema/Log Conoscenza.md"
+    if not log_path.is_file():
+        return
+    try:
+        existing = log_path.read_text(encoding="utf-8")
+        entry = f"\n## [{today_iso()}] {kind} | {title}\n- {detail.strip()}\n"
+        log_path.write_text(existing.rstrip() + "\n" + entry, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def parse_atomic_sections(body: str) -> tuple[str, str, str]:
+    one_liner = ""
+    m_one = re.search(r">\s*\*\*In una frase:\*\*\s*(.+)", body)
+    if m_one:
+        one_liner = m_one.group(1).strip()
+
+    def get_section(heading: str) -> str:
+        pat = re.compile(rf"^##\s+{re.escape(heading)}\s*$([\s\S]*?)(?=^##\s+|\Z)", re.MULTILINE)
+        m = pat.search(body)
+        if not m:
+            return ""
+        txt = m.group(1).strip()
+        txt = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", lambda x: x.group(2) or x.group(1), txt)
+        return txt[:2200]
+
+    return one_liner, get_section("Spiegazione"), get_section("Esempio")
+
+
+def infer_course_label(meta: dict[str, Any], raw: str) -> str:
+    hay = f"{meta.get('fonte', '')} {' '.join(meta.get('tags', []))} {raw[:600]}".lower()
+    if "bastianetto" in hay or "storia-comunicazione" in hay or "notizia e comunicato" in hay:
+        return "Storia Com. Sociale (Bastianetto)"
+    if "salvini" in hay or "diritto" in hay or "cost." in hay or "oblio" in hay or "dsa" in hay:
+        return "Diritto Informazione (Salvini)"
+    if "loreto" in hay or "metodologia-progettuale" in hay or "brand" in hay:
+        return "Metodologia Progettuale (Di Loreto)"
+    if "tartaglia" in hay or "marketing-culturale" in hay or "tektolog" in hay or "abduzione" in hay or "egemonia" in hay or "borg" in hay or "bogdanov" in hay or "bourdieu" in hay or "biopolit" in hay:
+        return "Marketing Culturale (Tartaglia)"
+    return "Sistema & Metodo"
+
+
+def build_review_payload(vault_root: Path) -> dict[str, Any]:
+    today = today_iso()
+    atomic_dir = vault_root / "03 - Risorse/Note Atomiche"
+    cards: list[dict[str, Any]] = []
+    if atomic_dir.is_dir():
+        for path in sorted(atomic_dir.glob("*.md")):
+            rel = unicodedata.normalize("NFC", str(path.relative_to(vault_root)))
+            raw = path.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw)
+            title = extract_title(body, path.stem)
+            one_liner, explanation, example = parse_atomic_sections(body)
+            last_rev = str(meta.get("ultima_revisione") or "").strip()
+            next_rev = str(meta.get("prossimo_ripasso") or "").strip()
+            try:
+                interval = int(meta.get("intervallo_giorni") or 1)
+            except (ValueError, TypeError):
+                interval = 1
+            try:
+                mastery = int(meta.get("padronanza") or 0)
+            except (ValueError, TypeError):
+                mastery = 0
+            due = not next_rev or next_rev <= today
+            cards.append(
+                {
+                    "path": rel,
+                    "title": title,
+                    "course": infer_course_label(meta, raw),
+                    "one_liner": one_liner,
+                    "explanation": explanation,
+                    "example": example,
+                    "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+                    "ultima_revisione": last_rev,
+                    "prossimo_ripasso": next_rev or today,
+                    "intervallo_giorni": interval,
+                    "padronanza": mastery,
+                    "due": due,
+                }
+            )
+    cards.sort(key=lambda c: (not c["due"], c["padronanza"], c["prossimo_ripasso"], c["title"]))
+    due_count = sum(1 for c in cards if c["due"])
+    avg_mastery = round(sum(c["padronanza"] for c in cards) / len(cards), 1) if cards else 0.0
+    return {
+        "today": today,
+        "total": len(cards),
+        "due_count": due_count,
+        "avg_mastery": avg_mastery,
+        "cards": cards,
+    }
+
+
+def update_atomic_srs_fields(note_path: Path, rating: str) -> dict[str, Any]:
+    raw = note_path.read_text(encoding="utf-8")
+    meta, _ = parse_frontmatter(raw)
+    try:
+        old_interval = int(meta.get("intervallo_giorni") or 1)
+    except (ValueError, TypeError):
+        old_interval = 1
+    try:
+        old_mastery = int(meta.get("padronanza") or 0)
+    except (ValueError, TypeError):
+        old_mastery = 0
+
+    if rating == "again":
+        new_interval, new_mastery = 1, max(0, old_mastery - 1)
+    elif rating == "hard":
+        new_interval, new_mastery = max(2, round(old_interval * 1.3)), min(5, max(1, old_mastery))
+    elif rating == "easy":
+        new_interval, new_mastery = max(6, round(old_interval * 2.8)), min(5, max(3, old_mastery + 2))
+    else:
+        new_interval, new_mastery = max(3, round(old_interval * 2.0)), min(5, old_mastery + 1)
+
+    today = dt.date.today()
+    today_s = today.strftime("%Y-%m-%d")
+    next_s = (today + dt.timedelta(days=new_interval)).strftime("%Y-%m-%d")
+
+    lines = raw.splitlines(keepends=True)
+    end_idx = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
+    if end_idx is None:
+        raise ValueError("Frontmatter YAML mancante nella nota atomica")
+
+    nl = "\r\n" if lines[0].endswith("\r\n") else "\n"
+    updates = {
+        "ultima_revisione": today_s,
+        "prossimo_ripasso": next_s,
+        "intervallo_giorni": str(new_interval),
+        "padronanza": str(new_mastery),
+    }
+    seen_keys: set[str] = set()
+    new_fm: list[str] = []
+    for line in lines[1:end_idx]:
+        matched = False
+        for k, v in updates.items():
+            if re.match(rf"^{k}\s*:", line):
+                new_fm.append(f"{k}: {v}{nl}")
+                seen_keys.add(k)
+                matched = True
+                break
+        if not matched:
+            new_fm.append(line)
+
+    missing = [f"{k}: {v}{nl}" for k, v in updates.items() if k not in seen_keys]
+    if missing:
+        tag_idx = next((i for i, l in enumerate(new_fm) if l.startswith("tags:")), len(new_fm))
+        new_fm = new_fm[:tag_idx] + missing + new_fm[tag_idx:]
+
+    note_path.write_text("".join([lines[0], *new_fm, *lines[end_idx:]]), encoding="utf-8")
+    return {
+        "ultima_revisione": today_s,
+        "prossimo_ripasso": next_s,
+        "intervallo_giorni": new_interval,
+        "padronanza": new_mastery,
+    }
+
+
+def build_graph_payload(vault_root: Path) -> dict[str, Any]:
+    index = scan_vault(vault_root)
+    stem_map = index["stem_map"]
+    valid_notes = [
+        n
+        for n in index["notes"]
+        if not n["path"].startswith("99 - Sistema/Template/")
+    ]
+    valid_paths = {n["path"] for n in valid_notes}
+    edge_set: set[tuple[str, str]] = set()
+    degree: dict[str, int] = {n["path"]: 0 for n in valid_notes}
+
+    for n in valid_notes:
+        src = n["path"]
+        for target_stem in n["wikilinks"]:
+            tgt = stem_map.get(target_stem)
+            if tgt and tgt in valid_paths and tgt != src:
+                pair = tuple(sorted((src, tgt)))
+                if pair not in edge_set:
+                    edge_set.add(pair)
+                    degree[src] = degree.get(src, 0) + 1
+                    degree[tgt] = degree.get(tgt, 0) + 1
+
+    nodes = [
+        {
+            "id": n["path"],
+            "label": n["title"],
+            "path": n["path"],
+            "category": n["category"],
+            "degree": degree.get(n["path"], 0),
+            "tags": n["tags"],
+        }
+        for n in valid_notes
+    ]
+    edges = [{"source": a, "target": b} for a, b in sorted(edge_set)]
+    return {"nodes": nodes, "edges": edges}
+
+
+def run_vault_lint(vault_root: Path) -> dict[str, Any]:
+    lint_script = vault_root / ".agents/skills/lint-vault/scripts/lint_vault.py"
+    if not lint_script.is_file():
+        return {"error": "Script lint_vault.py non trovato", "health_score": 0, "summary": {}}
+    spec = importlib.util.spec_from_file_location("wbo_lint_vault", str(lint_script))
+    if spec is None or spec.loader is None:
+        return {"error": "Impossibile caricare lint_vault.py", "health_score": 0, "summary": {}}
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.lint_vault(vault_root)
+
+
+def save_structured_vault_note(
+    vault_root: Path,
+    title: str,
+    body_text: str,
+    target_kind: str = "fonti",
+    source_tag: str = "fonte/ricerca",
+) -> str:
+    clean_title = (title or "").strip() or f"Nota AI {dt.datetime.now().strftime('%d-%m %H%M')}"
+    slug = make_slug(clean_title, "Nota AI")
+    if target_kind == "atomic":
+        dest_dir = vault_root / "03 - Risorse/Note Atomiche"
+        note_path = unique_dest_path(dest_dir, f"{slug}.md")
+        content = "\n".join(
+            [
+                "---",
+                "tipo: atomica",
+                "stato: bozza",
+                'area: "[[MOC - Informatica e AI]]"',
+                'fonte: "[[wasdelo brain OS]]"',
+                f"creato: {today_iso()}",
+                'ultima_revisione: ""',
+                f"prossimo_ripasso: {today_iso()}",
+                "intervallo_giorni: 1",
+                "padronanza: 0",
+                "tags:",
+                "  - stato/bozza",
+                f"  - {source_tag}",
+                "---",
+                "",
+                f"# {clean_title}",
+                "",
+                body_text.strip(),
+                "",
+                "## 🔗 Collegamenti",
+                "- **Contesto / MOC:** [[MOC - Informatica e AI]]",
+                "- **Origine:** [[wasdelo brain OS]]",
+                "",
+            ]
+        )
+    elif target_kind == "inbox":
+        return create_inbox_capture_note(
+            vault_root, title=clean_title, body_text=body_text, source_tag=source_tag
+        )
+    else:
+        dest_dir = vault_root / "03 - Risorse/Fonti"
+        note_path = unique_dest_path(dest_dir, f"{slug}.md")
+        content = "\n".join(
+            [
+                "---",
+                "tipo: fonte",
+                "stato: in-corso",
+                'area: "[[MOC - Informatica e AI]]"',
+                f"creato: {today_iso()}",
+                "tags:",
+                f"  - {source_tag}",
+                "  - stato/da-distillare",
+                "---",
+                "",
+                f"# {clean_title}",
+                "",
+                body_text.strip(),
+                "",
+                "## 🔗 Collegamenti",
+                "- Area: [[MOC - Informatica e AI]]",
+                "- Origine: [[wasdelo brain OS]]",
+                "",
+            ]
+        )
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    note_path.write_text(content, encoding="utf-8")
+    return unicodedata.normalize("NFC", str(note_path.relative_to(vault_root)))
+
+
+def fetch_url_title(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    fallback = parsed.netloc or "Fonte Web"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (wasdelo-brain-os/1.0)"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if "html" not in ctype and "text" not in ctype:
+                return Path(parsed.path).name or fallback
+            chunk = resp.read(65536).decode("utf-8", errors="ignore")
+        m = re.search(r"<title[^>]*>([\s\S]*?)</title>", chunk, re.I)
+        if m:
+            title = re.sub(r"\s+", " ", html.unescape(m.group(1))).strip()
+            if title:
+                return title[:120]
+    except Exception:
+        pass
+    return fallback
+
+
+def build_items_payload(vault_root: Path, category: str, query: str) -> list[dict[str, Any]]:
+    index = scan_vault(vault_root)
+    q = query.strip().lower()
+    items: list[dict[str, Any]] = []
+
+    if category in ("pdfs", "recordings", "images"):
+        pool = [a for a in index["attachments"] if a["category"] == category]
+        for a in sorted(pool, key=lambda x: x["mtime"], reverse=True):
+            if q and q not in a["name"].lower() and q not in a["path"].lower():
+                continue
+            items.append(
+                {
+                    "type": "attachment",
+                    "category": a["category"],
+                    "title": a["name"],
+                    "path": a["path"],
+                    "excerpt": a["folder"],
+                    "mtime_str": a["mtime_str"],
+                    "size": a["size"],
+                    "ext": a["ext"],
+                }
+            )
+        return items[:120]
+
+    for n in sorted(index["notes"], key=lambda x: x["mtime"], reverse=True):
+        if category and category != "all" and n["category"] != category:
+            continue
+        if q:
+            hay = f"{n['title']} {n['path']} {n['excerpt']} {' '.join(n['tags'])}".lower()
+            if q not in hay:
+                continue
+        items.append(
+            {
+                "type": "note",
+                "category": n["category"],
+                "title": n["title"],
+                "path": n["path"],
+                "excerpt": n["excerpt"],
+                "tags": n["tags"],
+                "mtime_str": n["mtime_str"],
+            }
+        )
+
+    if category == "all" and q:
+        for a in sorted(index["attachments"], key=lambda x: x["mtime"], reverse=True):
+            if q in a["name"].lower() or q in a["path"].lower():
+                items.append(
+                    {
+                        "type": "attachment",
+                        "category": a["category"],
+                        "title": a["name"],
+                        "path": a["path"],
+                        "excerpt": a["folder"],
+                        "mtime_str": a["mtime_str"],
+                        "size": a["size"],
+                        "ext": a["ext"],
+                    }
+                )
+    return items[:150]
+
+
+class BrainRequestHandler(BaseHTTPRequestHandler):
+    server_version = "wasdelo-brain-os/1.0"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def send_json(self, payload: Any, status: int = 200) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def read_json_body(self) -> dict[str, Any] | None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json({"error": "Content-Length non valido"}, 400)
+            return None
+        if length <= 0 or length > MAX_BODY_BYTES:
+            self.send_json({"error": f"Payload troppo grande o vuoto ({length} bytes)"}, 413)
+            return None
+        raw = self.rfile.read(length)
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+            if not isinstance(obj, dict):
+                raise ValueError("JSON object expected")
+            return obj
+        except Exception as exc:
+            self.send_json({"error": f"JSON non valido: {exc}"}, 400)
+            return None
+
+    def serve_static(self, rel: str) -> None:
+        target = (STATIC_DIR / rel).resolve()
+        if not target.is_relative_to(STATIC_DIR.resolve()) or not target.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        mime, _ = mimetypes.guess_type(str(target))
+        data = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8" if (mime or "").startswith("text/") or mime == "application/javascript" else (mime or "application/octet-stream"))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def serve_vault_file(self, rel_path: str) -> None:
+        target = safe_vault_path(VAULT_ROOT, rel_path)
+        if not target or not target.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        mime, _ = mimetypes.guess_type(str(target))
+        if target.suffix.lower() == ".m4a":
+            mime = "audio/mp4"
+        elif target.suffix.lower() == ".webm":
+            mime = "audio/webm"
+        mime = mime or "application/octet-stream"
+
+        total_size = target.stat().st_size
+        range_hdr = self.headers.get("Range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            m = re.match(r"bytes=(\d*)-(\d*)", range_hdr)
+            if m:
+                start = int(m.group(1)) if m.group(1) else 0
+                end = int(m.group(2)) if m.group(2) else total_size - 1
+                end = min(end, total_size - 1)
+                if start <= end < total_size:
+                    chunk_len = end - start + 1
+                    self.send_response(HTTPStatus.PARTIAL_CONTENT)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+                    self.send_header("Content-Length", str(chunk_len))
+                    self.end_headers()
+                    with target.open("rb") as fh:
+                        fh.seek(start)
+                        self.wfile.write(fh.read(chunk_len))
+                    return
+
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(total_size))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        with target.open("rb") as fh:
+            shutil.copyfileobj(fh, self.wfile)
+
+    def do_GET(self) -> None:
+        mark_activity()
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path in ("/", "/index.html"):
+            self.serve_static("index.html")
+        elif path.startswith("/static/"):
+            self.serve_static(path[len("/static/") :])
+        elif path == "/api/ping":
+            self.send_json({"ok": True, "pid": os.getpid(), "idle_timeout": IDLE_TIMEOUT_SEC})
+        elif path == "/api/overview":
+            self.send_json(build_overview_payload(VAULT_ROOT))
+        elif path == "/api/items":
+            cat = qs.get("category", ["all"])[0]
+            q = qs.get("q", [""])[0]
+            self.send_json({"items": build_items_payload(VAULT_ROOT, cat, q)})
+        elif path == "/api/note":
+            rel = qs.get("path", [""])[0]
+            target = safe_vault_path(VAULT_ROOT, rel)
+            if not target or not target.is_file() or target.suffix.lower() != ".md":
+                self.send_json({"error": "Nota non trovata"}, 404)
+                return
+            raw = target.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw)
+            index = scan_vault(VAULT_ROOT)
+            links = extract_wikilinks(raw)
+            resolved = {
+                l: index["stem_map"][l] for l in links if l in index["stem_map"]
+            }
+            obsidian_uri = (
+                "obsidian://open?vault="
+                + urllib.parse.quote("Second Brain")
+                + "&file="
+                + urllib.parse.quote(rel)
+            )
+            self.send_json(
+                {
+                    "path": rel,
+                    "title": extract_title(body, target.stem),
+                    "meta": meta,
+                    "body": body,
+                    "resolved_links": resolved,
+                    "obsidian_uri": obsidian_uri,
+                    "mtime_str": dt.datetime.fromtimestamp(target.stat().st_mtime).strftime(
+                        "%Y-%m-%d %H:%M"
+                    ),
+                }
+            )
+        elif path == "/api/file":
+            rel = qs.get("path", [""])[0]
+            self.serve_vault_file(rel)
+        elif path == "/api/review":
+            self.send_json(build_review_payload(VAULT_ROOT))
+        elif path == "/api/graph":
+            self.send_json(build_graph_payload(VAULT_ROOT))
+        elif path == "/api/lint":
+            self.send_json(run_vault_lint(VAULT_ROOT))
+        elif path == "/api/jobs":
+            with STATE_LOCK:
+                jobs = sorted(JOBS.values(), key=lambda x: x.get("started_ts", 0), reverse=True)[:20]
+            self.send_json({"jobs": jobs})
+        elif path.startswith("/api/jobs/"):
+            jid = path[len("/api/jobs/") :]
+            with STATE_LOCK:
+                job = JOBS.get(jid)
+            if not job:
+                self.send_json({"error": "Job non trovato"}, 404)
+            else:
+                self.send_json(job)
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_POST(self) -> None:
+        mark_activity()
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path == "/api/actions/shutdown":
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            os.chmod(DATA_DIR, 0o700)
+            PAUSED_FILE.write_text(now_iso(), encoding="utf-8")
+            os.chmod(PAUSED_FILE, 0o600)
+            self.send_json({"ok": True, "stopping": True})
+            threading.Timer(0.2, self.server.shutdown).start()
+            return
+
+        data = self.read_json_body()
+        if data is None:
+            return
+
+        if path == "/api/upload":
+            self.handle_upload(data)
+        elif path == "/api/recordings":
+            self.handle_recording(data)
+        elif path == "/api/quick-note":
+            self.handle_quick_note(data)
+        elif path == "/api/actions/moodle-sync":
+            prompt = (
+                "Esegui la sincronizzazione completa di LEARN IED leggendo e seguendo fedelmente "
+                "`.agents/skills/sync-moodle/SKILL.md` per tutti i 4 corsi monitorati "
+                "(Salvini 6831, Tartaglia 6882, Di Loreto 6879, Bastianetto 6887), "
+                "aggiorna `99 - Sistema/Sync Moodle IED.md`, le note corso e le MOC pertinenti, "
+                "evita duplicati via SHA-256 e rispondi in italiano a wasdelo con un riepilogo sintetico dei risultati."
+            )
+            job = dispatch_agent_job(prompt, "Sync Moodle IED", "moodle-sync")
+            self.send_json({"ok": True, "job": job})
+        elif path == "/api/actions/open-obsidian":
+            rel = (data.get("path") or "").strip()
+            uri = f"obsidian://open?vault={urllib.parse.quote('Second Brain')}"
+            if rel and safe_vault_path(VAULT_ROOT, rel):
+                uri += f"&file={urllib.parse.quote(rel)}"
+            subprocess.Popen(["/usr/bin/open", uri])
+            self.send_json({"ok": True, "uri": uri})
+        elif path == "/api/actions/reveal-finder":
+            rel = (data.get("path") or "").strip()
+            target = safe_vault_path(VAULT_ROOT, rel)
+            if not target or not target.exists():
+                self.send_json({"error": "Percorso non valido"}, 400)
+                return
+            subprocess.Popen(["/usr/bin/open", "-R", str(target)])
+            self.send_json({"ok": True})
+        elif path == "/api/chat":
+            self.handle_chat(data)
+        elif path == "/api/review/grade":
+            self.handle_review_grade(data)
+        elif path == "/api/actions/lint":
+            prompt = (
+                "Esegui l'audit completo del Second Brain leggendo e seguendo `.agents/skills/lint-vault/SKILL.md`: "
+                "lancia `lint_vault.py --json`, individua note orfane, fonti da distillare e ponti trasversali tra corsi, "
+                "proponi o applica fix sicuri senza mai eliminare file dell'utente, aggiorna `99 - Sistema/Log Conoscenza.md` "
+                "e rispondi in italiano a wasdelo con il resoconto."
+            )
+            job = dispatch_agent_job(prompt, "Lint Vault AI", "lint-ai")
+            self.send_json({"ok": True, "job": job})
+        elif path == "/api/actions/save-reply":
+            self.handle_save_reply(data)
+        elif path == "/api/capture-url":
+            self.handle_capture_url(data)
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
+
+    def handle_upload(self, data: dict[str, Any]) -> None:
+        files = data.get("files") or []
+        if not isinstance(files, list) or not files:
+            self.send_json({"error": "Nessun file ricevuto"}, 400)
+            return
+
+        mode = data.get("mode", "ai")
+        dest_key = data.get("destination", "auto")
+        caption = (data.get("caption") or "").strip()
+
+        sub_folder = COURSE_DEST_MAP.get(dest_key, "WebUI")
+        dest_dir = VAULT_ROOT / "99 - Sistema/Allegati" / sub_folder
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+        saved: list[dict[str, Any]] = []
+        all_images = True
+        for item in files:
+            orig_name = sanitize_filename(item.get("name") or "allegato")
+            b64 = item.get("content_base64") or ""
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                raw_bytes = base64.b64decode(b64)
+            except Exception:
+                self.send_json({"error": f"Base64 non valido per {orig_name}"}, 400)
+                return
+
+            tmp = DATA_DIR / f"tmp_up_{uuid.uuid4().hex[:8]}_{orig_name}"
+            tmp.write_bytes(raw_bytes)
+            ext = tmp.suffix.lower()
+            if ext in IMAGE_EXTS:
+                tmp, orig_name = maybe_convert_image(tmp, orig_name)
+            else:
+                all_images = False
+
+            digest = sha256_file(tmp) or ""
+            dup_rel = find_duplicate_attachment(VAULT_ROOT, digest) if digest else None
+            if dup_rel:
+                tmp.unlink(missing_ok=True)
+                saved.append(
+                    {
+                        "name": Path(dup_rel).name,
+                        "rel": dup_rel,
+                        "duplicate": True,
+                        "is_image": Path(dup_rel).suffix.lower() in IMAGE_EXTS,
+                    }
+                )
+            else:
+                final_path = unique_dest_path(dest_dir, orig_name)
+                shutil.move(str(tmp), str(final_path))
+                rel = unicodedata.normalize("NFC", str(final_path.relative_to(VAULT_ROOT)))
+                saved.append(
+                    {
+                        "name": final_path.name,
+                        "rel": rel,
+                        "duplicate": False,
+                        "is_image": final_path.suffix.lower() in IMAGE_EXTS,
+                    }
+                )
+
+        if mode == "save":
+            title = caption or (
+                saved[0]["name"] if len(saved) == 1 else f"Caricamento {len(saved)} file"
+            )
+            note_rel = create_inbox_capture_note(
+                VAULT_ROOT,
+                title=title,
+                body_text=caption or f"File caricati da wasdelo brain OS ({sub_folder}).",
+                attachment_names=[s["name"] for s in saved],
+            )
+            self.send_json({"ok": True, "mode": "save", "saved": saved, "note_path": note_rel})
+            return
+
+        file_list = "\n".join(f"- `{s['rel']}`" for s in saved)
+        hint_line = f"\n- **Contesto/Destinazione indicata da wasdelo:** {dest_key}" if dest_key != "auto" else ""
+        cap_line = f"\n- **Nota aggiunta da wasdelo:** {caption}" if caption else ""
+
+        if all_images:
+            prompt = (
+                f"wasdelo ha caricato {len(saved)} foto di appunti da wasdelo brain OS:\n{file_list}"
+                f"{hint_line}{cap_line}\n\n"
+                "Leggi e applica rigorosamente `.agents/skills/trascrivi-appunti-mano/SKILL.md`: "
+                "trascrivi visivamente ogni pagina con `read_file`, riconosci materia/corso per ciascuna pagina, "
+                "crea le note ordinate nel Second Brain, aggiorna `Corso - *.md`, lezioni e `MOC - *.md`, "
+                "e rispondi in italiano a wasdelo con il riepilogo completo delle note create."
+            )
+            label = f"Catalogazione AI ({len(saved)} foto appunti)"
+        else:
+            prompt = (
+                f"wasdelo ha caricato {len(saved)} file da wasdelo brain OS:\n{file_list}"
+                f"{hint_line}{cap_line}\n\n"
+                "Segui `.agents/skills/cattura-nota/SKILL.md`: ispeziona i file nel vault, "
+                "crea la nota strutturata nella cartella corretta (Corso/Fonte, Progetto o Inbox), "
+                "collega la nota corso e la MOC pertinente, senza mai eliminare file esistenti, "
+                "e rispondi in italiano a wasdelo con il riepilogo."
+            )
+            label = f"Catalogazione AI ({len(saved)} file)"
+
+        job = dispatch_agent_job(prompt, label, "upload-ai")
+        self.send_json({"ok": True, "mode": "ai", "saved": saved, "job": job})
+
+    def handle_recording(self, data: dict[str, Any]) -> None:
+        b64 = data.get("audio_base64") or ""
+        if "," in b64 and b64.startswith("data:"):
+            b64 = b64.split(",", 1)[1]
+        if not b64:
+            self.send_json({"error": "Audio vuoto"}, 400)
+            return
+        try:
+            audio_bytes = base64.b64decode(b64)
+        except Exception:
+            self.send_json({"error": "Audio base64 non valido"}, 400)
+            return
+
+        course = (data.get("course") or "Auto-rileva").strip()
+        title = (data.get("title") or "").strip() or f"Registrazione Lezione {dt.datetime.now().strftime('%d/%m %H:%M')}"
+        duration_sec = int(data.get("duration_sec") or 0)
+        transcribe_ai = bool(data.get("transcribe_ai", True))
+        orig_name = sanitize_filename(
+            data.get("name") or f"lezione_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.webm"
+        )
+
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = DATA_DIR / f"tmp_rec_{uuid.uuid4().hex[:8]}_{orig_name}"
+        tmp.write_bytes(audio_bytes)
+        tmp, final_name = maybe_transcode_audio(tmp, orig_name)
+
+        rec_dir = VAULT_ROOT / "99 - Sistema/Allegati/Registrazioni"
+        final_audio = unique_dest_path(rec_dir, final_name)
+        shutil.move(str(tmp), str(final_audio))
+        audio_rel = unicodedata.normalize("NFC", str(final_audio.relative_to(VAULT_ROOT)))
+
+        mins, secs = divmod(duration_sec, 60)
+        inbox_body = (
+            f"- **Corso indicato:** {course}\n"
+            f"- **Durata:** {mins:02d}:{secs:02d}\n"
+            "- **Stato:** audio salvato da wasdelo brain OS\n"
+        )
+        note_rel = create_inbox_capture_note(
+            VAULT_ROOT,
+            title=title,
+            body_text=inbox_body,
+            attachment_names=[final_audio.name],
+            source_tag="fonte/registrazione-lezione",
+        )
+
+        if not transcribe_ai:
+            self.send_json(
+                {
+                    "ok": True,
+                    "audio_path": audio_rel,
+                    "note_path": note_rel,
+                    "job": None,
+                }
+            )
+            return
+
+        prompt = (
+            f"wasdelo ha registrato l'audio di una lezione tramite wasdelo brain OS:\n"
+            f"- **File audio:** `{audio_rel}`\n"
+            f"- **Titolo provvisorio:** {title}\n"
+            f"- **Corso indicato:** {course}\n"
+            f"- **Durata:** {mins:02d}:{secs:02d}\n"
+            f"- **Nota bozza in Inbox:** `{note_rel}`\n\n"
+            "Usa `read_file` sul file audio per ascoltarlo e trascriverne in modo fedele e strutturato i contenuti: "
+            "identifica o conferma il corso corrispondente nel vault, crea una nota lezione completa in "
+            "`03 - Risorse/Fonti/` (usando `Template - Nota Corso o Lezione`, includendo l'embed `![["
+            + final_audio.name
+            + "]]`, concetti chiave, esempi e domande Active Recall), aggiorna `Corso - *.md` e la `MOC - *.md` "
+            "senza eliminare la nota bozza, e rispondi in italiano a wasdelo con il riepilogo della lezione."
+        )
+        job = dispatch_agent_job(prompt, f"Trascrizione audio: {title}", "recording-ai")
+        self.send_json(
+            {
+                "ok": True,
+                "audio_path": audio_rel,
+                "note_path": note_rel,
+                "job": job,
+            }
+        )
+
+    def handle_quick_note(self, data: dict[str, Any]) -> None:
+        title = (data.get("title") or "").strip() or f"Appunto rapido {dt.datetime.now().strftime('%H:%M')}"
+        body = (data.get("body") or "").strip()
+        target = data.get("target", "inbox")
+        if target == "daily":
+            rel = save_or_append_daily(VAULT_ROOT, title, body)
+        else:
+            rel = create_inbox_capture_note(VAULT_ROOT, title, body)
+        self.send_json({"ok": True, "path": rel})
+
+    def handle_chat(self, data: dict[str, Any]) -> None:
+        preset = (data.get("preset") or "").strip()
+        prompt = (data.get("prompt") or "").strip()
+
+        if preset == "quiz":
+            prompt = (
+                "Usa `.agents/skills/sintesi-studio/SKILL.md`: genera per wasdelo un breve quiz Active Recall "
+                "di 5 domande ragionate e pratiche tratte dai 4 corsi attivi del Master (Bastianetto, Salvini, "
+                "Di Loreto, Tartaglia) usando solo note e Note Atomiche reali nel vault, lasciando le risposte "
+                "nascoste in fondo sotto forma di riepilogo verificabile."
+            )
+            label = "Quiz Active Recall (4 corsi)"
+        elif preset == "distill":
+            prompt = (
+                "Controlla `00 - Inbox/` e le fonti ancora marcate `stato/da-distillare`, proponi o esegui la "
+                "distillazione secondo `.agents/skills/distilla-e-collega/SKILL.md` e rispondi in italiano a wasdelo."
+            )
+            label = "Distillazione Inbox & Fonti"
+        elif preset == "summary":
+            prompt = (
+                "Fai un briefing di studio sintetico per wasdelo sullo stato aggiornato del Second Brain "
+                "(4 corsi, progetti attivi, Inbox da smistare e priorità consigliate oggi)."
+            )
+            label = "Briefing Second Brain"
+        else:
+            if not prompt:
+                self.send_json({"error": "Inserisci un messaggio o comando"}, 400)
+                return
+            label = prompt[:48] + ("…" if len(prompt) > 48 else "")
+
+        full_prompt = (
+            f"Richiesta inviata da wasdelo tramite l'interfaccia locale `wasdelo brain OS`:\n\n{prompt}\n\n"
+            "Rispondi in italiano rivolgendoti sempre a wasdelo, usando wikilink `[[Nome Nota]]` chiari."
+        )
+        job = dispatch_agent_job(full_prompt, label, "chat")
+        self.send_json({"ok": True, "job": job})
+
+    def handle_review_grade(self, data: dict[str, Any]) -> None:
+        rel = (data.get("path") or "").strip()
+        rating = (data.get("rating") or "good").strip().lower()
+        if rating not in ("again", "hard", "good", "easy"):
+            self.send_json({"error": "Valutazione SRS non valida"}, 400)
+            return
+        target = safe_vault_path(VAULT_ROOT, rel)
+        if not target or not target.is_file() or not rel.startswith("03 - Risorse/Note Atomiche/"):
+            self.send_json({"error": "Nota atomica non trovata"}, 404)
+            return
+        updated = update_atomic_srs_fields(target, rating)
+        payload = build_review_payload(VAULT_ROOT)
+        self.send_json(
+            {
+                "ok": True,
+                "path": rel,
+                "updated": updated,
+                "due_count": payload["due_count"],
+                "avg_mastery": payload["avg_mastery"],
+            }
+        )
+
+    def handle_save_reply(self, data: dict[str, Any]) -> None:
+        job_id = (data.get("job_id") or "").strip()
+        reply_text = (data.get("content") or "").strip()
+        title = (data.get("title") or "").strip()
+        target_kind = (data.get("target") or "fonti").strip().lower()
+        if target_kind not in ("fonti", "inbox", "atomic"):
+            target_kind = "fonti"
+
+        if job_id and not reply_text:
+            with STATE_LOCK:
+                job = JOBS.get(job_id)
+            if job:
+                reply_text = (job.get("reply") or "").strip()
+                if not title:
+                    title = (job.get("label") or "").strip()
+
+        if not reply_text:
+            self.send_json({"error": "Contenuto da salvare vuoto"}, 400)
+            return
+
+        rel = save_structured_vault_note(
+            VAULT_ROOT,
+            title=title or "Sintesi Console AI",
+            body_text=reply_text,
+            target_kind=target_kind,
+            source_tag="fonte/query-to-wiki",
+        )
+        append_knowledge_log(
+            VAULT_ROOT,
+            "query",
+            Path(rel).stem,
+            f"Salvata risposta AI da `wasdelo brain OS` in `[[{Path(rel).stem}]]`.",
+        )
+        self.send_json({"ok": True, "path": rel})
+
+    def handle_capture_url(self, data: dict[str, Any]) -> None:
+        url = (data.get("url") or "").strip()
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            self.send_json({"error": "Inserisci un URL valido (http:// o https://)"}, 400)
+            return
+        mode = data.get("mode", "ai")
+        dest_key = data.get("destination", "auto")
+        note_hint = (data.get("note") or "").strip()
+
+        if mode == "save":
+            page_title = fetch_url_title(url)
+            body = f"- **URL:** {url}\n"
+            if note_hint:
+                body += f"- **Contesto wasdelo:** {note_hint}\n"
+            if dest_key != "auto":
+                body += f"- **Destinazione indicata:** {dest_key}\n"
+            rel = create_inbox_capture_note(
+                VAULT_ROOT,
+                title=page_title,
+                body_text=body,
+                source_tag="fonte/web-clip",
+            )
+            append_knowledge_log(
+                VAULT_ROOT,
+                "capture",
+                page_title,
+                f"Catturato URL `{url}` in `[[{Path(rel).stem}]]`.",
+            )
+            self.send_json({"ok": True, "mode": "save", "path": rel, "title": page_title})
+            return
+
+        hint_line = f"\n- **Corso / destinazione suggerita:** {dest_key}" if dest_key != "auto" else ""
+        note_line = f"\n- **Nota di wasdelo:** {note_hint}" if note_hint else ""
+        prompt = (
+            f"wasdelo ha catturato questo URL da `wasdelo brain OS`:\n- **URL:** {url}{hint_line}{note_line}\n\n"
+            "Leggi il contenuto della pagina tramite gli strumenti web disponibili (`tavily_extract` o `web_fetch`), "
+            "poi applica `.agents/skills/cattura-nota/SKILL.md`: crea una nota chiara e fedele in `03 - Risorse/Fonti/` "
+            "(o `00 - Inbox/` se non accessibile), collegala alla MOC e al corso pertinenti, "
+            "aggiorna `99 - Sistema/Log Conoscenza.md` e rispondi in italiano a wasdelo."
+        )
+        job = dispatch_agent_job(prompt, f"Cattura URL: {parsed.netloc}", "capture-url")
+        self.send_json({"ok": True, "mode": "ai", "job": job})
+
+
+def run_self_test() -> int:
+    passed = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "MockVault"
+        for d in [
+            "00 - Inbox",
+            "01 - Progetti",
+            "02 - Aree/Comunicazione",
+            "03 - Risorse/Fonti",
+            "03 - Risorse/Note Atomiche",
+            "05 - Daily",
+            "99 - Sistema/Allegati/Test",
+        ]:
+            (root / d).mkdir(parents=True, exist_ok=True)
+        (root / ".obsidian").mkdir(exist_ok=True)
+        (root / ".obsidian/secret.md").write_text("hidden", encoding="utf-8")
+
+        (root / "99 - Sistema/Sync Moodle IED.md").write_text(
+            "---\ntipo: sistema\nultimo_sync: 2026-12-07\n---\n\n# Sync Moodle\n",
+            encoding="utf-8",
+        )
+        (root / "03 - Risorse/Fonti/Corso - Test.md").write_text(
+            "---\ntipo: corso\ndocente_o_piattaforma: \"Prof Test\"\n---\n\n# Corso — Test\n- [[Nota Test]]\n- [[Schema.pdf]]\n",
+            encoding="utf-8",
+        )
+        (root / "03 - Risorse/Note Atomiche/Nota Test.md").write_text(
+            "---\ntipo: atomica\ntags:\n  - stato/bozza\n---\n\n# Nota Test\nContenuto di test.\n",
+            encoding="utf-8",
+        )
+        pdf = root / "99 - Sistema/Allegati/Test/Schema.pdf"
+        pdf.write_bytes(b"%PDF-1.4 mock content")
+
+        assert safe_vault_path(root, "../etc/passwd") is None, "traversal allowed"
+        assert safe_vault_path(root, ".obsidian/secret.md") is None, "dotfile allowed"
+        assert safe_vault_path(root, "03 - Risorse/Note Atomiche/Nota Test.md") is not None
+        passed += 1
+
+        assert sanitize_filename('a:b/c\\d?"e.pdf') == "a_b_c_d__e.pdf"
+        passed += 1
+
+        idx = scan_vault(root)
+        assert idx["moodle_last_sync"] == "2026-12-07", f"sync mismatch: {idx['moodle_last_sync']}"
+        assert len(idx["courses"]) == 1 and idx["courses"][0]["schema_pdf"]["title"] == "Schema.pdf"
+        assert "Nota Test" in idx["stem_map"] and "Schema.pdf" in idx["stem_map"]
+        assert not any(".obsidian" in n["path"] for n in idx["notes"])
+        passed += 1
+
+        digest = sha256_file(pdf)
+        assert digest and find_duplicate_attachment(root, digest) == "99 - Sistema/Allegati/Test/Schema.pdf"
+        passed += 1
+
+        rel_inbox = create_inbox_capture_note(root, "Prova Inbox", "Testo nota", ["Schema.pdf"])
+        assert (root / rel_inbox).is_file()
+        rel_daily = save_or_append_daily(root, "Task 1", "Dettaglio")
+        assert (root / rel_daily).is_file() and "Task 1" in (root / rel_daily).read_text(encoding="utf-8")
+        passed += 1
+
+        before = mark_activity()
+        hb = root / ".runtime_hb"
+        hb.write_text("hb", encoding="utf-8")
+        future_ts = before + 30.0
+        os.utime(hb, (future_ts, future_ts))
+        assert effective_last_activity(hb) >= future_ts - 1.0
+        passed += 1
+
+        (root / "99 - Sistema/Log Conoscenza.md").write_text(
+            "---\ntipo: sistema\n---\n\n# Log\n", encoding="utf-8"
+        )
+        atomic_file = root / "03 - Risorse/Note Atomiche/Nota Test.md"
+        srs_res = update_atomic_srs_fields(atomic_file, "good")
+        assert srs_res["intervallo_giorni"] == 3 and srs_res["padronanza"] == 1
+        rev = build_review_payload(root)
+        assert rev["total"] == 1 and rev["cards"][0]["padronanza"] == 1
+        passed += 1
+
+        graph = build_graph_payload(root)
+        assert len(graph["nodes"]) >= 2 and any(
+            e["source"].endswith("Corso - Test.md") or e["target"].endswith("Corso - Test.md")
+            for e in graph["edges"]
+        )
+        passed += 1
+
+        saved_rel = save_structured_vault_note(root, "Risposta Test", "Contenuto utile", "fonti")
+        append_knowledge_log(root, "query", "Risposta Test", "Salvata in test")
+        assert (root / saved_rel).is_file()
+        assert "Risposta Test" in (root / "99 - Sistema/Log Conoscenza.md").read_text(encoding="utf-8")
+        passed += 1
+
+    print(f"wasdelo brain OS self-test: {passed}/9 PASS")
+    return 0
+
+
+def main() -> int:
+    if "--self-test" in sys.argv:
+        return run_self_test()
+
+    init_jobs_from_state()
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer((HOST, PORT), BrainRequestHandler)
+    stop_event = threading.Event()
+    write_pid_file()
+
+    def handle_signal(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+    threading.Thread(target=idle_watchdog, args=(server, stop_event), daemon=True).start()
+
+    print(
+        f"[wasdelo brain OS] Listening on http://{HOST}:{PORT} (vault: {VAULT_ROOT}, idle_timeout: {IDLE_TIMEOUT_SEC}s)",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_event.set()
+        server.server_close()
+        remove_pid_file()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

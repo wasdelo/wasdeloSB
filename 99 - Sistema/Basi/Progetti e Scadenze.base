@@ -1,0 +1,23 @@
+filters:
+  and:
+    - file.inFolder("01 - Progetti")
+    - file.ext == "md"
+    - file.name != "Indice Progetti"
+properties:
+  stato:
+    displayName: Stato
+  scadenza:
+    displayName: Scadenza
+  area:
+    displayName: Area
+  creato:
+    displayName: Creato
+views:
+  - type: table
+    name: Progetti Attivi
+    order:
+      - file.name
+      - stato
+      - scadenza
+      - area
+      - creato

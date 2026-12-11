@@ -1,0 +1,27 @@
+{
+  "moodle-weekly-reminder": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "perl ./hooks/moodle_weekly_reminder.pl",
+        "timeout": 10
+      }
+    ]
+  },
+  "wasdelo-brain-os-lifecycle": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c 'P=\"$HOME/.local/bin/python3\"; [ -x \"$P\" ] || P=python3; exec \"$P\" ./hooks/brain_os_lifecycle.py ensure'",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "sh -c 'P=\"$HOME/.local/bin/python3\"; [ -x \"$P\" ] || P=python3; exec \"$P\" ./hooks/brain_os_lifecycle.py touch'",
+        "timeout": 5
+      }
+    ]
+  }
+}

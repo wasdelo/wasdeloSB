@@ -1,0 +1,31 @@
+filters:
+  and:
+    - file.inFolder("03 - Risorse/Fonti")
+    - file.ext == "md"
+properties:
+  tipo:
+    displayName: Tipo
+  modulo:
+    displayName: Modulo / Corso
+  stato:
+    displayName: Stato
+  creato:
+    displayName: Creato
+views:
+  - type: table
+    name: Corsi del Master
+    filters:
+      and:
+        - tipo == "corso"
+    order:
+      - file.name
+      - modulo
+      - stato
+      - creato
+  - type: table
+    name: Tutte le Fonti e Appunti
+    order:
+      - file.name
+      - tipo
+      - stato
+      - creato
