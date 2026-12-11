@@ -82,6 +82,12 @@ def start_server_detached() -> None:
         return
     ensure_runtime_dir()
     env = dict(os.environ)
+    for k in ("RPC_PROXY_DEST_OVERRIDE", "RPC_PROXY_HEADER_AS_EXTENSION"):
+        env.pop(k, None)
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        v = env.get(k, "")
+        if "127.0.0.1" in v or "localhost" in v.lower():
+            env.pop(k, None)
     env.update(
         {
             "SECOND_BRAIN_VAULT": str(VAULT_ROOT),

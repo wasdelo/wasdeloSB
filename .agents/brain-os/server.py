@@ -1257,6 +1257,12 @@ def fetch_url_title(url: str) -> str:
 
 def _git_env(env_extra: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
+    for k in ("RPC_PROXY_DEST_OVERRIDE", "RPC_PROXY_HEADER_AS_EXTENSION"):
+        env.pop(k, None)
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        v = env.get(k, "")
+        if "127.0.0.1" in v or "localhost" in v.lower():
+            env.pop(k, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     path_parts = env.get("PATH", "").split(":") if env.get("PATH") else []
     for req_dir in ("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"):
@@ -2394,6 +2400,20 @@ def run_self_test() -> int:
         assert gh_after["version_count"] == 2 and gh_after["pending_count"] == 0
         assert gh_after["versions"][-1]["title"] == "Versione 1 Rinominata"
         assert gh_after["versions"][0]["title"] == "Versione 2"
+
+        saved_env = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY")}
+        try:
+            os.environ["HTTPS_PROXY"] = "http://127.0.0.1:51167"
+            os.environ["HTTP_PROXY"] = "http://proxy.example.com:8080"
+            cleaned_env = _git_env()
+            assert "HTTPS_PROXY" not in cleaned_env
+            assert cleaned_env.get("HTTP_PROXY") == "http://proxy.example.com:8080"
+        finally:
+            for k, old_val in saved_env.items():
+                if old_val is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old_val
         passed += 1
 
     print(f"wasdelo brain OS self-test: {passed}/10 PASS")
