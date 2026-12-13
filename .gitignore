@@ -14,6 +14,7 @@
 
 # Local agent runtime & Python bytecode
 .agents/brain-os/.runtime/
+.agents/brain-os/macos-app/build/
 __pycache__/
 *.py[cod]
 

@@ -1119,6 +1119,47 @@ def update_atomic_srs_fields(note_path: Path, rating: str) -> dict[str, Any]:
     }
 
 
+COURSE_GRAPH_PALETTE = [
+    "#6366f1",
+    "#ec4899",
+    "#06b6d4",
+    "#f59e0b",
+    "#10b981",
+    "#a855f7",
+]
+COURSE_OWNED_CATEGORIES = {"lessons", "handwritten", "sources", "atomic"}
+
+
+def _course_cluster_id(stem: str) -> str:
+    ascii_stem = unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_stem).strip("-")
+    return slug or "corso"
+
+
+def _short_course_label(title: str) -> str:
+    clean = re.sub(r"^Corso\s*[—-]\s*", "", (title or "").strip()).strip()
+    if len(clean) <= 28:
+        return clean or "Corso"
+    words = clean.split()
+    acc: list[str] = []
+    for w in words:
+        cand = " ".join(acc + [w])
+        if len(cand) > 26 and acc:
+            break
+        acc.append(w)
+    return " ".join(acc) + "…"
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    s = str(val or "").strip()
+    try:
+        return int(s)
+    except ValueError:
+        return default
+
+
 def build_graph_payload(vault_root: Path) -> dict[str, Any]:
     index = scan_vault(vault_root)
     stem_map = index["stem_map"]
@@ -1127,10 +1168,86 @@ def build_graph_payload(vault_root: Path) -> dict[str, Any]:
         for n in index["notes"]
         if not n["path"].startswith("99 - Sistema/Template/")
     ]
-    valid_paths = {n["path"] for n in valid_notes}
-    edge_set: set[tuple[str, str]] = set()
-    degree: dict[str, int] = {n["path"]: 0 for n in valid_notes}
+    note_by_path = {n["path"]: n for n in valid_notes}
+    valid_paths = set(note_by_path.keys())
 
+    # 1. Build dynamic course clusters from Corso - *.md hubs
+    course_notes = sorted(
+        [n for n in valid_notes if n["category"] == "courses"],
+        key=lambda x: x["title"].lower(),
+    )
+    clusters: list[dict[str, Any]] = []
+    course_meta_by_id: dict[str, dict[str, Any]] = {}
+    path_courses: dict[str, list[str]] = {p: [] for p in valid_paths}
+
+    def _add_course(p: str, cid: str) -> None:
+        if cid and cid not in path_courses[p]:
+            path_courses[p].append(cid)
+
+    for idx_c, cn in enumerate(course_notes):
+        cid = _course_cluster_id(cn["stem"])
+        full_label = re.sub(r"^Corso\s*[—-]\s*", "", cn["title"]).strip() or cn["title"]
+        color = COURSE_GRAPH_PALETTE[idx_c % len(COURSE_GRAPH_PALETTE)]
+        c_info = {
+            "id": cid,
+            "label": full_label,
+            "short_label": _short_course_label(cn["title"]),
+            "color": color,
+            "course_path": cn["path"],
+        }
+        clusters.append(c_info)
+        course_meta_by_id[cid] = c_info
+        _add_course(cn["path"], cid)
+
+        # 1-hop from course hub to its owned lessons/handwritten/sources/atomic/projects
+        for target_stem in cn["wikilinks"]:
+            tgt = stem_map.get(target_stem)
+            if tgt and tgt in valid_paths:
+                tgt_cat = note_by_path[tgt]["category"]
+                if tgt_cat in COURSE_OWNED_CATEGORIES or tgt_cat == "projects":
+                    _add_course(tgt, cid)
+
+    # 2. Reverse link & meta["fonte"] propagation (course -> lessons/handwritten -> atomic)
+    for n in valid_notes:
+        p = n["path"]
+        cat = n["category"]
+        if cat in COURSE_OWNED_CATEGORIES or cat == "projects":
+            for target_stem in n["wikilinks"]:
+                tgt = stem_map.get(target_stem)
+                if tgt and tgt in valid_paths and note_by_path[tgt]["category"] == "courses":
+                    for cid in path_courses[tgt]:
+                        _add_course(p, cid)
+            meta = n["meta"]
+            fonte_raw = str(meta.get("fonte") or "")
+            if fonte_raw:
+                for fs in extract_wikilinks(fonte_raw):
+                    ftgt = stem_map.get(fs)
+                    if ftgt and ftgt in valid_paths:
+                        for cid in path_courses.get(ftgt, []):
+                            _add_course(p, cid)
+            corso_raw = str(meta.get("corso") or "")
+            if corso_raw:
+                for cs in extract_wikilinks(corso_raw):
+                    ctgt = stem_map.get(cs)
+                    if ctgt and ctgt in valid_paths:
+                        for cid in path_courses.get(ctgt, []):
+                            _add_course(p, cid)
+
+    # 3. Propagate from lessons/handwritten/sources to atomic notes they link to
+    for n in valid_notes:
+        if n["category"] in ("lessons", "handwritten", "sources"):
+            src_courses = path_courses.get(n["path"], [])
+            if not src_courses:
+                continue
+            for target_stem in n["wikilinks"]:
+                tgt = stem_map.get(target_stem)
+                if tgt and tgt in valid_paths and note_by_path[tgt]["category"] == "atomic":
+                    for cid in src_courses:
+                        _add_course(tgt, cid)
+
+    # 4. Edges & degree
+    edge_set: set[tuple[str, str]] = set()
+    degree: dict[str, int] = {p: 0 for p in valid_paths}
     for n in valid_notes:
         src = n["path"]
         for target_stem in n["wikilinks"]:
@@ -1142,19 +1259,191 @@ def build_graph_payload(vault_root: Path) -> dict[str, Any]:
                     degree[src] = degree.get(src, 0) + 1
                     degree[tgt] = degree.get(tgt, 0) + 1
 
-    nodes = [
-        {
-            "id": n["path"],
-            "label": n["title"],
-            "path": n["path"],
-            "category": n["category"],
-            "degree": degree.get(n["path"], 0),
-            "tags": n["tags"],
-        }
-        for n in valid_notes
-    ]
-    edges = [{"source": a, "target": b} for a, b in sorted(edge_set)]
-    return {"nodes": nodes, "edges": edges}
+    today = today_iso()
+    primary_course: dict[str, str] = {}
+    is_noise_map: dict[str, bool] = {}
+    for p in valid_paths:
+        cat = note_by_path[p]["category"]
+        noise = cat in ("mail", "system")
+        is_noise_map[p] = noise
+        c_list = [] if noise else path_courses.get(p, [])
+        primary_course[p] = c_list[0] if c_list else "trasversale"
+
+    edges: list[dict[str, Any]] = []
+    bridge_by_edge: set[str] = set()
+    cross_course_edges = 0
+    for a, b in sorted(edge_set):
+        ca = primary_course.get(a, "trasversale")
+        cb = primary_course.get(b, "trasversale")
+        cross = (
+            ca != "trasversale"
+            and cb != "trasversale"
+            and ca != cb
+            and not is_noise_map[a]
+            and not is_noise_map[b]
+        )
+        if cross:
+            cross_course_edges += 1
+            bridge_by_edge.add(a)
+            bridge_by_edge.add(b)
+        edges.append({"source": a, "target": b, "cross_course": cross})
+
+    nodes: list[dict[str, Any]] = []
+    mail_nodes = 0
+    system_nodes = 0
+    bridge_nodes = 0
+    for n in valid_notes:
+        p = n["path"]
+        cat = n["category"]
+        noise = is_noise_map[p]
+        if cat == "mail":
+            mail_nodes += 1
+        elif cat == "system":
+            system_nodes += 1
+        c_list = [] if noise else path_courses.get(p, [])
+        cid = primary_course[p]
+        c_label = (
+            "Sistema / Mail"
+            if noise
+            else course_meta_by_id[cid]["short_label"]
+            if cid in course_meta_by_id
+            else "Trasversale"
+        )
+        is_bridge = (not noise) and (len(c_list) >= 2 or p in bridge_by_edge)
+        if is_bridge:
+            bridge_nodes += 1
+
+        meta = n["meta"]
+        if cat == "atomic":
+            pad = max(0, _safe_int(meta.get("padronanza"), 0))
+            pross = str(meta.get("prossimo_ripasso") or "").strip()
+            due = (not pross) or (pross <= today)
+        else:
+            pad = None
+            pross = ""
+            due = False
+
+        nodes.append(
+            {
+                "id": p,
+                "stem": n["stem"],
+                "label": n["title"],
+                "path": p,
+                "category": cat,
+                "is_noise": noise,
+                "degree": degree.get(p, 0),
+                "tags": n["tags"],
+                "excerpt": n["excerpt"],
+                "course_id": cid,
+                "course_label": c_label,
+                "courses": c_list,
+                "is_bridge": is_bridge,
+                "stato": str(meta.get("stato") or ""),
+                "padronanza": pad,
+                "prossimo_ripasso": pross,
+                "due": due,
+            }
+        )
+
+    # Count nodes per cluster (knowledge only)
+    for c_info in clusters:
+        cid = c_info["id"]
+        c_info["node_count"] = sum(
+            1 for nd in nodes if not nd["is_noise"] and nd["course_id"] == cid
+        )
+
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "clusters": clusters,
+        "stats": {
+            "total_nodes": len(nodes),
+            "knowledge_nodes": len(nodes) - mail_nodes - system_nodes,
+            "mail_nodes": mail_nodes,
+            "system_nodes": system_nodes,
+            "total_edges": len(edges),
+            "cross_course_edges": cross_course_edges,
+            "bridge_nodes": bridge_nodes,
+        },
+    }
+
+
+def _append_wikilink_to_note(note_path: Path, target_stem: str) -> bool:
+    raw = note_path.read_text(encoding="utf-8", errors="ignore")
+    norm_stem = unicodedata.normalize("NFC", target_stem).strip()
+    if not norm_stem:
+        return False
+    if norm_stem in extract_wikilinks(raw):
+        return False
+
+    link_line = f"- [[{norm_stem}]]"
+    heading_re = re.compile(r"^##\s+(?:🔗\s*)?Collegamenti\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+    m = heading_re.search(raw)
+    if m:
+        sec_start = m.end()
+        tail = raw[sec_start:]
+        next_sec = re.search(r"^(?:##\s+|---\s*$)", tail, re.MULTILINE)
+        insert_at = sec_start + (next_sec.start() if next_sec else len(tail))
+        before = raw[:insert_at].rstrip("\r\n")
+        after = raw[insert_at:].lstrip("\r\n")
+        updated = f"{before}\n{link_line}\n" + (f"\n{after}" if after else "")
+    else:
+        updated = raw.rstrip("\r\n") + f"\n\n## 🔗 Collegamenti\n{link_line}\n"
+
+    tmp = note_path.with_suffix(".md.tmp")
+    tmp.write_text(updated, encoding="utf-8")
+    tmp.replace(note_path)
+    return True
+
+
+def add_bidirectional_wikilink(
+    vault_root: Path, source_rel: str, target_rel: str
+) -> dict[str, Any]:
+    src_rel = unicodedata.normalize("NFC", (source_rel or "").strip())
+    tgt_rel = unicodedata.normalize("NFC", (target_rel or "").strip())
+    if not src_rel or not tgt_rel or src_rel == tgt_rel:
+        raise ValueError("Seleziona due note diverse da collegare")
+
+    for r in (src_rel, tgt_rel):
+        if r.startswith("99 - Sistema/Template/") or r.startswith("03 - Risorse/Mail IED/"):
+            raise ValueError("Non è possibile collegare template o email importate")
+
+    src_path = safe_vault_path(vault_root, src_rel)
+    tgt_path = safe_vault_path(vault_root, tgt_rel)
+    if (
+        not src_path
+        or not tgt_path
+        or not src_path.is_file()
+        or not tgt_path.is_file()
+        or src_path.suffix.lower() != ".md"
+        or tgt_path.suffix.lower() != ".md"
+    ):
+        raise ValueError("Una delle due note non è valida o non esiste")
+
+    src_stem = unicodedata.normalize("NFC", src_path.stem)
+    tgt_stem = unicodedata.normalize("NFC", tgt_path.stem)
+
+    added_fwd = _append_wikilink_to_note(src_path, tgt_stem)
+    added_bwd = _append_wikilink_to_note(tgt_path, src_stem)
+    if added_fwd or added_bwd:
+        append_knowledge_log(
+            vault_root,
+            "graph-link",
+            f"[[{src_stem}]] ↔ [[{tgt_stem}]]",
+            "Collegamento bidirezionale creato dal Grafo dei Concetti.",
+        )
+
+    return {
+        "ok": True,
+        "source_path": src_rel,
+        "target_path": tgt_rel,
+        "source_stem": src_stem,
+        "target_stem": tgt_stem,
+        "added_forward": added_fwd,
+        "added_backward": added_bwd,
+        "already_linked": not (added_fwd or added_bwd),
+        "graph": build_graph_payload(vault_root),
+    }
 
 
 def run_vault_lint(vault_root: Path) -> dict[str, Any]:
@@ -2086,6 +2375,18 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             )
             job = dispatch_agent_job(prompt, "Lint Vault AI", "lint-ai")
             self.send_json({"ok": True, "job": job})
+        elif path == "/api/actions/graph-bridges":
+            prompt = (
+                "Analizza il grafo concettuale del Second Brain (Note Atomiche in `03 - Risorse/Note Atomiche/`, "
+                "lezioni e corsi in `03 - Risorse/Fonti/` e progetti attivi in `01 - Progetti/`): "
+                "individua 3–5 ponti concettuali concreti tra corsi diversi del Master IED o verso il Project Work "
+                "che oggi non sono ancora collegati tramite `[[wikilink]]`. "
+                "Spiega a wasdelo perché ciascun ponte è utile per esami o progettazione e chiedi quali collegamenti desidera applicare."
+            )
+            job = dispatch_agent_job(prompt, "Ponti Concettuali AI", "graph-bridges")
+            self.send_json({"ok": True, "job": job})
+        elif path == "/api/graph/link":
+            self.handle_graph_link(data)
         elif path == "/api/actions/save-reply":
             self.handle_save_reply(data)
         elif path == "/api/capture-url":
@@ -2466,6 +2767,15 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.send_json({"error": str(exc)}, 400)
 
+    def handle_graph_link(self, data: dict[str, Any]) -> None:
+        source_path = (data.get("source_path") or "").strip()
+        target_path = (data.get("target_path") or "").strip()
+        try:
+            res = add_bidirectional_wikilink(VAULT_ROOT, source_path, target_path)
+            self.send_json(res)
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 400)
+
 
 def run_self_test() -> int:
     passed = 0
@@ -2547,6 +2857,11 @@ def run_self_test() -> int:
             e["source"].endswith("Corso - Test.md") or e["target"].endswith("Corso - Test.md")
             for e in graph["edges"]
         )
+        assert len(graph["clusters"]) == 1
+        assert graph["stats"]["knowledge_nodes"] >= 2
+        nota_node = next(n for n in graph["nodes"] if n["path"].endswith("Nota Test.md"))
+        assert nota_node["course_id"] == graph["clusters"][0]["id"]
+        assert nota_node["padronanza"] == 1
         passed += 1
 
         saved_rel = save_structured_vault_note(root, "Risposta Test", "Contenuto utile", "fonti")
@@ -2614,7 +2929,27 @@ def run_self_test() -> int:
         assert build_mail_payload(root)["unread"] == 0
         passed += 1
 
-    print(f"wasdelo brain OS self-test: {passed}/11 PASS")
+        corso2 = root / "03 - Risorse/Fonti/Corso - Secondo.md"
+        corso2.write_text("---\ntipo: corso\n---\n\n# Corso — Secondo\n", encoding="utf-8")
+        link_res = add_bidirectional_wikilink(
+            root,
+            "03 - Risorse/Note Atomiche/Nota Test.md",
+            "03 - Risorse/Fonti/Corso - Secondo.md",
+        )
+        assert link_res["added_forward"] is True and link_res["added_backward"] is True
+        assert link_res["already_linked"] is False
+        assert "[[Corso - Secondo]]" in atomic_file.read_text(encoding="utf-8")
+        assert "[[Nota Test]]" in corso2.read_text(encoding="utf-8")
+        assert link_res["graph"]["stats"]["cross_course_edges"] >= 1
+        link_again = add_bidirectional_wikilink(
+            root,
+            "03 - Risorse/Note Atomiche/Nota Test.md",
+            "03 - Risorse/Fonti/Corso - Secondo.md",
+        )
+        assert link_again["already_linked"] is True
+        passed += 1
+
+    print(f"wasdelo brain OS self-test: {passed}/12 PASS")
     return 0
 
 

@@ -33,15 +33,19 @@ tags:
 ## 🗂️ Slide e Lezioni
 - [[Lezione G01 - Strategia, design e tecnologia]] (`[[G01_deck_teorico.pdf]]`)
 - [[Lezione G02 - Tektologia delle organizzazioni]] (`[[G02_deck_teorico.pdf]]`)
+- [[Lezione G03 - Costruire mondi possibili]] (`[[G03_deck_teorico.pdf]]`)
 
 ## 📚 Libri e Testi Caricati in PDF
 - [[Bogdanov - Essays in Tektology]] (`Bogdanov_Alexander_Essays_in_Tektology.pdf`)
 - [[Bourdieu - The Forms of Capital]] (`bourdieu_forms_of_capital.pdf`)
 - [[Burroughs - The Limits of Control]] (`BURROUGHS_1978_The_Limits_of_Control.pdf`)
 - [[Calvino - Lezioni americane]] (`Italo_Calvino_Lezioni_americane_0.pdf`)
+- [[Camurri - Introduzione alla realtà]] (`timeo introduzione alla realtà promo.pdf`)
 - [[Caronia - Dal cyborg al postumano]] (`dal-cyborg-al-postumano-antonio-caronia-pr_2ee857839fffdb768b18a9162e740173.pdf`)
 - [[Chesbrough - Open Innovation]] (`LIBRO-Henry-Chesbrough-Open-Innovation.pdf`)
 - [[Deleuze - Pourparler]] (`ITA deleuze-gilles-pourparler-1.pdf`, `Deleuze - Pourparles.pdf`)
+- [[Lorenz - Flexible Visual Systems]] (`FlexibleVisualSystem-MartinLorenz.pdf`)
+- [[Perondi - L'alta leggibilità (non) esiste]] (`l'alta leggibilità non esiste.pdf`)
 - [[Trans Europe Halles - Design Handbook for Cultural Centres]] (`Design-Handbook-full-version.pdf`)
 - [[Trans Europe Halles - Managing Independent Cultural Centres]] (`Managing_Independent_Cultural_Centers.pdf`)
 
@@ -55,6 +59,7 @@ tags:
 ## ✍️ Appunti presi a mano
 - [[Appunti a mano - Fondamenti di Marketing Culturale - Strategia Design Tecnologia e Reti]]
 - [[Appunti a mano - Fondamenti di Marketing Culturale - Tektologia Regimi Economici e Forme Giuridiche]]
+- [[Appunti a mano - Fondamenti di Marketing Culturale - Worldmaking Iperstizione e Design Fiction]]
 
 ## 📄 Schemi e Sintesi
 - [[Schema Riassuntivo - Fondamenti di Marketing Culturale (Tartaglia).pdf]] *(schema riassuntivo G01–G02: slide + appunti a mano + 8 Note Atomiche + TEH, aggiornato al 11/12/2026)*
@@ -62,4 +67,4 @@ tags:
 ## 🔗 Collegamenti
 - Area: [[MOC - Comunicazione e Marketing]], [[MOC - Letture, Filosofia e Lingue]]
 - Progetti collegati: [[Ricerca Trans Europe Halles (TEH)]], [[Project Work Marketing Culturale (07-05)]]
-- Note atomiche create: [[Sistema Integrato Strategia Design Tecnologia (Z-X-Y)]], [[Abduzione Indisciplinata nel Progetto]], [[Politica degli Strumenti e Effetti Biopolitici]], [[Ingressione Tektologica e Legge dei Minimi Relativi]], [[Circuito Estrattivo tra Capitale Simbolico e Lavoro Gratuito]], [[Forma Giuridica come Artefatto di Design del Potere]], [[Egemonia Culturale, Blocchi Sociali e Anarchia Progettuale]], [[Modello vs Paradigma e Regimi Economici nelle Organizzazioni Culturali]]
+- Note atomiche create: [[Sistema Integrato Strategia Design Tecnologia (Z-X-Y)]], [[Abduzione Indisciplinata nel Progetto]], [[Politica degli Strumenti e Effetti Biopolitici]], [[Ingressione Tektologica e Legge dei Minimi Relativi]], [[Circuito Estrattivo tra Capitale Simbolico e Lavoro Gratuito]], [[Forma Giuridica come Artefatto di Design del Potere]], [[Egemonia Culturale, Blocchi Sociali e Anarchia Progettuale]], [[Modello vs Paradigma e Regimi Economici nelle Organizzazioni Culturali]], [[Worldbuilding Situato, Worlding e Realismo Capitalista]], [[Ways of Worldmaking e Iperstizione Progettuale]], [[Vincolo Combinatorio e Igiene Progettuale (Oulipo e Propaganda Game)]]

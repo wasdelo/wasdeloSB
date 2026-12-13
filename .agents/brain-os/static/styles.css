@@ -1559,18 +1559,102 @@ kbd {
 .srs-good:hover { border-color: var(--accent); color: var(--accent-hover); }
 .srs-easy:hover { border-color: var(--green); color: var(--green); }
 
-/* Concept Graph */
+/* Concept Graph 2.0 */
+.graph-header {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .graph-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.graph-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.graph-search-wrap .input-compact {
+  padding-right: 36px;
+  min-width: 210px;
+}
+
+.graph-search-count {
+  position: absolute;
+  right: 8px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--accent-hover);
+  pointer-events: none;
+}
+
+.graph-segmented {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.graph-segmented-full {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn.active {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.graph-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.graph-toolbar-left,
+.graph-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.graph-toolbar .select-compact {
+  max-width: 230px;
 }
 
 .graph-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 10px;
 }
 
 .legend-chip {
@@ -1583,6 +1667,13 @@ kbd {
   background: var(--bg-card);
   color: var(--text-muted);
   font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.legend-chip:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
 }
 
 .legend-chip.active {
@@ -1591,18 +1682,52 @@ kbd {
   color: var(--text);
 }
 
-.gdot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.toggle-chip {
+  opacity: 0.78;
+}
+
+.toggle-chip.active {
+  opacity: 1;
+}
+
+.btn-xs {
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.gdot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 .g-courses { background: #6366f1; }
 .g-atomic { background: #22c55e; }
 .g-projects { background: #f59e0b; }
 .g-areas { background: #ec4899; }
 .g-lessons { background: #38bdf8; }
+.g-sources { background: #a78bfa; }
+.g-mail { background: #fb7185; }
+.g-system { background: #94a3b8; }
+
+.srs-dot-due { background: #f43f5e; }
+.srs-dot-mid { background: #f59e0b; }
+.srs-dot-high { background: #22c55e; }
+.srs-dot-other { background: #64748b; }
+
+.graph-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  height: calc(100vh - 255px);
+  min-height: 460px;
+}
+
+.graph-workspace.has-inspector {
+  grid-template-columns: minmax(0, 1fr) 330px;
+}
 
 .graph-canvas-wrap {
   position: relative;
   width: 100%;
-  height: calc(100vh - 235px);
-  min-height: 440px;
+  height: 100%;
+  min-height: 460px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1616,6 +1741,93 @@ kbd {
   cursor: grab;
 }
 
+.graph-mode-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: var(--shadow);
+  z-index: 6;
+  max-width: calc(100% - 28px);
+}
+
+.graph-zoom-hud {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  z-index: 4;
+}
+
+.hud-btn {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.hud-btn:hover {
+  background: var(--bg-hover);
+}
+
+.hud-fit {
+  font-size: 11.5px;
+  font-weight: 500;
+  border-left: 1px solid var(--border);
+  border-radius: 0 7px 7px 0;
+  margin-left: 2px;
+}
+
+.hud-zoom-val {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-width: 42px;
+  text-align: center;
+}
+
+.graph-srs-legend {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  z-index: 4;
+}
+
+.graph-srs-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .graph-tooltip {
   position: absolute;
   pointer-events: none;
@@ -1624,9 +1836,235 @@ kbd {
   border-radius: 8px;
   padding: 6px 10px;
   font-size: 12px;
+  color: var(--text);
   box-shadow: var(--shadow);
-  max-width: 260px;
+  max-width: 280px;
   z-index: 5;
+}
+
+/* Inspector Sidebar */
+.graph-inspector {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.insp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.insp-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.insp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--text-muted);
+}
+
+.insp-badge.bridge {
+  border-color: var(--amber);
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.insp-title {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.32;
+  color: var(--text);
+}
+
+.insp-srs {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.insp-srs-bar {
+  margin-top: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.insp-srs-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.insp-excerpt {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-muted);
+  max-height: 76px;
+  overflow-y: auto;
+}
+
+.insp-section,
+.insp-neighbors-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.insp-neighbors-wrap {
+  min-height: 0;
+  flex: 1;
+}
+
+.insp-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.insp-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.insp-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.insp-link-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--accent);
+}
+
+.insp-link-options {
+  max-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.insp-path-card {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.graph-path-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.path-node-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.path-node-btn:hover {
+  border-color: var(--amber);
+}
+
+.graph-neighbor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
+}
+
+.graph-neighbor-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.graph-neighbor-item:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.graph-neighbor-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.graph-neighbor-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1060px) {
+  .graph-workspace.has-inspector {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .graph-canvas-wrap {
+    height: 440px;
+  }
+  .graph-inspector {
+    max-height: 420px;
+  }
 }
 
 /* Lint Drawer Report */

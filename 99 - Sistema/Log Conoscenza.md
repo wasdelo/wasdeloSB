@@ -37,3 +37,30 @@ Registro cronologico append-only delle principali operazioni di ingest, distilla
 - Collegato account Gmail IED in sola lettura e attivata skill `/sync-mail-ied` + sezione `Mail IED` e bottone `Sync Mail IED` in [[wasdelo brain OS]].
 - Importate **19** comunicazioni IED in `03 - Risorse/Mail IED/` con **13** allegati deduplicati via SHA-256 in `99 - Sistema/Allegati/Mail IED/`, filtrate **9** email (credenziali/sicurezza/promo), esclusi dati privati da GitHub pubblico via `.gitignore`.
 - Attivato controllo automatico periodico ogni 2 ore per i nuovi arrivi.
+
+## [2026-12-11] backup | Sync GitHub (Backup Second Brain — 2026-12-11 14:34)
+- Caricata versione corrente su branch `main` da `wasdelo brain OS`.
+
+
+## [2026-12-11] system+app | App Desktop macOS (`wasdelo brain OS.app`)
+- Compilata app macOS nativa (`WKWebView` + `Cocoa` + `AVFoundation`) in `.agents/brain-os/macos-app/` e installata sul Desktop (`~/Desktop/wasdelo brain OS.app`) con icona personalizzata **W-brain**.
+- Avvio automatico in background del server locale, keep-alive mentre la finestra è aperta, selettore file nativo, autorizzazione microfono e apertura link esterni nel browser/Obsidian.
+
+
+## [2026-12-11] ingest+distill | Lezione G03 (`G03_deck_teorico.pdf`) & +3 Note Atomiche
+- Archiviato `G03_deck_teorico.pdf` in `99 - Sistema/Allegati/Fondamenti di Marketing Culturale/` e creata [[Lezione G03 - Costruire mondi possibili]].
+- Distillate 3 nuove Note Atomiche (totale: 23 Note Atomiche) su *Worldbuilding situato / worlding*, *Ways of Worldmaking / iperstizione progettuale* e *Vincolo combinatorio / igiene progettuale*, aggiornando [[Corso - Fondamenti di Marketing Culturale]], le due MOC e [[Project Work Marketing Culturale (07-05)]].
+
+
+## [2026-12-11] sync-mail | Aggiornamento Mail IED (+2 email, +3 allegati)
+- Importate **2** nuove comunicazioni nell'area *Career & Tirocinio* (modulistica e cartella condivisa per l'adesione al Career Service Master a.a. 26/27) con **3** allegati deduplicati in `99 - Sistema/Allegati/Mail IED/`.
+
+
+## [2026-12-11] system+upgrade | Grafo dei Concetti 2.0 in `wasdelo brain OS`
+- Potenziato il grafo interattivo di [[wasdelo brain OS]] con filtro predefinito di conoscenza pura (+ toggle opzionali `Mail IED` e `Sistema`), zoom/pan con rotella/trackpad e anti-sovrapposizione etichette.
+- Aggiunte modalità **Cluster Corsi** e **Padronanza SRS**, pannello **Ispettore** con focus locale `1°`/`2° grado`, ricerca percorso minimo **A→B**, collegamento bidirezionale diretto (`POST /api/graph/link`) e scoperta **Ponti AI**.
+
+
+## [2026-12-12] ingest | +3 Libri consigliati (Corso Tartaglia)
+- Copiati da `Libri consigliati Tartaglia` in `99 - Sistema/Allegati/Fondamenti di Marketing Culturale/`: `FlexibleVisualSystem-MartinLorenz.pdf`, `l'alta leggibilità non esiste.pdf` e `timeo introduzione alla realtà promo.pdf` (originale lasciato intatto sulla Scrivania).
+- Create le schede [[Lorenz - Flexible Visual Systems]], [[Perondi - L'alta leggibilità (non) esiste]] e [[Camurri - Introduzione alla realtà]], collegate a [[Corso - Fondamenti di Marketing Culturale]] e alle due MOC.

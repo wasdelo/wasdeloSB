@@ -28,14 +28,20 @@ tags:
 - [[Brand come Sistema Semiotico Polisemico e Narrativo]]
 - [[Egemonia Culturale, Blocchi Sociali e Anarchia Progettuale]]
 - [[Modello vs Paradigma e Regimi Economici nelle Organizzazioni Culturali]]
+- [[Worldbuilding Situato, Worlding e Realismo Capitalista]]
+- [[Ways of Worldmaking e Iperstizione Progettuale]]
+- [[Vincolo Combinatorio e Igiene Progettuale (Oulipo e Propaganda Game)]]
 
 ## 📚 Fonti Principali (Libri, Saggi, Corsi)
 - [[Bogdanov - Essays in Tektology]]
 - [[Bourdieu - The Forms of Capital]]
 - [[Burroughs - The Limits of Control]]
 - [[Calvino - Lezioni americane]]
+- [[Camurri - Introduzione alla realtà]]
 - [[Caronia - Dal cyborg al postumano]]
 - [[Deleuze - Pourparler]]
+- [[Lorenz - Flexible Visual Systems]]
+- [[Perondi - L'alta leggibilità (non) esiste]]
 
 ## 🎯 Progetti Collegati
 - [[Ricerca Trans Europe Halles (TEH)]]

@@ -35,5 +35,5 @@ Questa postura contrasta l'autocensura acquisita con l'età (nello studio di Lan
 
 ## 🔗 Collegamenti
 - **Contesto / MOC:** [[MOC - Comunicazione e Marketing]], [[MOC - Letture, Filosofia e Lingue]]
-- **Concetti correlati:** [[Sistema Integrato Strategia Design Tecnologia (Z-X-Y)]], [[Ingressione Tektologica e Legge dei Minimi Relativi]], [[Principio dell'Elaborazione Attiva]]
+- **Concetti correlati:** [[Sistema Integrato Strategia Design Tecnologia (Z-X-Y)]], [[Ingressione Tektologica e Legge dei Minimi Relativi]], [[Principio dell'Elaborazione Attiva]], [[Vincolo Combinatorio e Igiene Progettuale (Oulipo e Propaganda Game)]], [[Ways of Worldmaking e Iperstizione Progettuale]]
 - **In contrasto con:** Problem-solving esecutivo, deduzione da format, conformismo da benchmark

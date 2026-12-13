@@ -36,20 +36,28 @@ tags:
 - [[Brand e Brand Equity (Valore Economico ed Emotivo)]]
 - [[Brand come Sistema Semiotico Polisemico e Narrativo]]
 - [[Co-creazione, Appropriazione Culturale e Brand Activism]]
+- [[Worldbuilding Situato, Worlding e Realismo Capitalista]]
+- [[Ways of Worldmaking e Iperstizione Progettuale]]
+- [[Vincolo Combinatorio e Igiene Progettuale (Oulipo e Propaganda Game)]]
 
 ## 📚 Fonti Principali (Libri, Articoli, Case Study)
 - [[Corso - Fondamenti di Marketing Culturale]] (IED — Alessandro Tartaglia & Sara D'Agati)
   - [[Lezione G01 - Strategia, design e tecnologia]]
   - [[Lezione G02 - Tektologia delle organizzazioni]]
+  - [[Lezione G03 - Costruire mondi possibili]]
   - [[Appunti a mano - Fondamenti di Marketing Culturale - Strategia Design Tecnologia e Reti]]
   - [[Appunti a mano - Fondamenti di Marketing Culturale - Tektologia Regimi Economici e Forme Giuridiche]]
+  - [[Appunti a mano - Fondamenti di Marketing Culturale - Worldmaking Iperstizione e Design Fiction]]
   - [[Bogdanov - Essays in Tektology]]
   - [[Bourdieu - The Forms of Capital]]
   - [[Burroughs - The Limits of Control]]
   - [[Calvino - Lezioni americane]]
+  - [[Camurri - Introduzione alla realtà]]
   - [[Caronia - Dal cyborg al postumano]]
   - [[Chesbrough - Open Innovation]]
   - [[Deleuze - Pourparler]]
+  - [[Lorenz - Flexible Visual Systems]]
+  - [[Perondi - L'alta leggibilità (non) esiste]]
   - [[Trans Europe Halles - Design Handbook for Cultural Centres]]
   - [[Trans Europe Halles - Managing Independent Cultural Centres]]
 - [[Corso - Diritto dell'Informazione e della Comunicazione Digitale]] (IED — Avv. Enrico Salvini)

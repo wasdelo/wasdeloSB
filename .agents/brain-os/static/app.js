@@ -18,11 +18,41 @@ const state = {
   graph: {
     nodes: [],
     edges: [],
+    clusters: [],
+    stats: {},
     filterCat: "all",
+    courseFilter: "all",
+    showMail: false,
+    showSystem: false,
+    layoutMode: "force",
     search: "",
+    searchMatches: [],
+    searchIdx: 0,
     rafId: null,
     hovered: null,
     dragging: null,
+    panning: false,
+    panStartX: 0,
+    panStartY: 0,
+    camX: 0,
+    camY: 0,
+    zoom: 1,
+    targetCamX: 0,
+    targetCamY: 0,
+    targetZoom: 1,
+    animatingCam: false,
+    autoFitted: false,
+    ticks: 0,
+    selectedId: null,
+    localDepth: 0,
+    pathMode: false,
+    pathStartId: null,
+    pathEndId: null,
+    pathNodeIds: new Set(),
+    pathOrder: [],
+    pathEdgeKeys: new Set(),
+    linkMode: false,
+    linkSourceId: null,
   },
   github: {
     data: null,
@@ -1325,36 +1355,566 @@ function renderReviewStage() {
   });
 }
 
-/* Interactive Concept Graph */
-async function loadConceptGraph() {
-  try {
-    const data = await apiGet("/api/graph");
-    state.graph.nodes = (data.nodes || []).map((n, i, arr) => {
-      const ang = (i / Math.max(1, arr.length)) * Math.PI * 2;
-      const rad = 140 + (i % 4) * 38;
-      return {
-        ...n,
-        x: Math.cos(ang) * rad,
-        y: Math.sin(ang) * rad,
-        vx: 0,
-        vy: 0,
-      };
-    });
-    state.graph.edges = data.edges || [];
-    $("#graphMetaLabel").textContent = `${state.graph.nodes.length} note · ${state.graph.edges.length} collegamenti attivi — trascina i nodi o clicca per aprire`;
-    startGraphSimulation();
-  } catch (err) {
-    toast(`Errore grafo: ${err.message}`, "error");
-  }
+/* Interactive Concept Graph 2.0 */
+const GRAPH_CAT_LABELS = {
+  courses: "Corso",
+  atomic: "Nota Atomica",
+  projects: "Progetto",
+  areas: "MOC",
+  lessons: "Lezione",
+  handwritten: "Appunti a mano",
+  sources: "Libro / Fonte",
+  mail: "Mail IED",
+  system: "Sistema",
+};
+
+function graphEdgeKey(a, b) {
+  return a < b ? `${a}||${b}` : `${b}||${a}`;
 }
 
-function graphNodeColor(cat) {
+function graphNodeColor(n) {
+  if (state.graph.layoutMode === "srs") {
+    if (n.category === "atomic") {
+      const p = Number(n.padronanza ?? 0);
+      if (n.due && p === 0) return "#f43f5e";
+      if (p < 3) return "#f59e0b";
+      return "#22c55e";
+    }
+    return "#64748b";
+  }
+  const cat = n.category;
   if (cat === "courses") return "#6366f1";
   if (cat === "atomic") return "#22c55e";
   if (cat === "projects") return "#f59e0b";
   if (cat === "areas") return "#ec4899";
   if (cat === "lessons" || cat === "handwritten") return "#38bdf8";
+  if (cat === "sources") return "#a78bfa";
+  if (cat === "mail") return "#fb7185";
   return "#94a3b8";
+}
+
+function populateGraphCourseFilter() {
+  const sel = $("#graphCourseFilter");
+  if (!sel) return;
+  const prev = state.graph.courseFilter || "all";
+  const opts = ['<option value="all">Tutti i corsi</option>'];
+  for (const c of state.graph.clusters || []) {
+    opts.push(`<option value="${escHtml(c.id)}">${escHtml(c.label)} (${c.node_count ?? 0})</option>`);
+  }
+  opts.push('<option value="trasversale">Trasversali / Generali</option>');
+  sel.innerHTML = opts.join("");
+  if ([...sel.options].some((o) => o.value === prev)) {
+    sel.value = prev;
+  } else {
+    sel.value = "all";
+    state.graph.courseFilter = "all";
+  }
+}
+
+function computeClusterAnchors() {
+  const clusters = state.graph.clusters || [];
+  const anchors = new Map();
+  const count = Math.max(1, clusters.length);
+  const radius = count <= 2 ? 210 : 270;
+  clusters.forEach((c, idx) => {
+    const ang = -Math.PI / 2 + (idx / count) * Math.PI * 2;
+    anchors.set(c.id, {
+      x: Math.cos(ang) * radius,
+      y: Math.sin(ang) * radius,
+      label: c.short_label || c.label,
+      color: c.color || "#6366f1",
+    });
+  });
+  anchors.set("trasversale", { x: 0, y: 0, label: "Trasversale", color: "#94a3b8" });
+  return anchors;
+}
+
+function getVisibleGraph() {
+  const g = state.graph;
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  const noiseAllowed = (n) => {
+    if (n.category === "mail" && !g.showMail) return false;
+    if (n.category === "system" && !g.showSystem) return false;
+    return true;
+  };
+
+  let visSet = new Set();
+  if (g.selectedId && byId.has(g.selectedId) && g.localDepth > 0) {
+    const adjAll = new Map();
+    for (const e of g.edges) {
+      const na = byId.get(e.source);
+      const nb = byId.get(e.target);
+      if (!na || !nb || !noiseAllowed(na) || !noiseAllowed(nb)) continue;
+      if (!adjAll.has(e.source)) adjAll.set(e.source, []);
+      if (!adjAll.has(e.target)) adjAll.set(e.target, []);
+      adjAll.get(e.source).push(e.target);
+      adjAll.get(e.target).push(e.source);
+    }
+    const q = [[g.selectedId, 0]];
+    visSet.add(g.selectedId);
+    while (q.length > 0) {
+      const [cur, depth] = q.shift();
+      if (depth >= g.localDepth) continue;
+      for (const nb of adjAll.get(cur) || []) {
+        if (!visSet.has(nb)) {
+          visSet.add(nb);
+          q.push([nb, depth + 1]);
+        }
+      }
+    }
+  } else {
+    const fc = g.filterCat;
+    const cf = g.courseFilter;
+    for (const n of g.nodes) {
+      if (!noiseAllowed(n)) continue;
+      if (cf !== "all") {
+        const belongs = n.course_id === cf || (Array.isArray(n.courses) && n.courses.includes(cf));
+        if (!belongs) continue;
+      }
+      if (fc !== "all") {
+        if (fc === "lessons") {
+          if (n.category !== "lessons" && n.category !== "handwritten") continue;
+        } else if (n.category !== fc) {
+          continue;
+        }
+      }
+      visSet.add(n.id);
+    }
+    if (g.selectedId && byId.has(g.selectedId) && noiseAllowed(byId.get(g.selectedId))) {
+      visSet.add(g.selectedId);
+    }
+    for (const pid of g.pathNodeIds || []) {
+      if (byId.has(pid)) visSet.add(pid);
+    }
+  }
+
+  const nodes = g.nodes.filter((n) => visSet.has(n.id));
+  const edges = g.edges.filter((e) => visSet.has(e.source) && visSet.has(e.target));
+  const adj = new Map();
+  for (const n of nodes) adj.set(n.id, new Set());
+  for (const e of edges) {
+    adj.get(e.source)?.add(e.target);
+    adj.get(e.target)?.add(e.source);
+  }
+  return { nodes, edges, visSet, adj, byId };
+}
+
+function updateGraphMetaBanner() {
+  const g = state.graph;
+  const { nodes, edges } = getVisibleGraph();
+  const s = g.stats || {};
+  const meta = $("#graphMetaLabel");
+  if (meta) {
+    const hiddenNoise = (!g.showMail ? (s.mail_nodes || 0) : 0) + (!g.showSystem ? (s.system_nodes || 0) : 0);
+    const extra = hiddenNoise > 0 ? ` (${hiddenNoise} Mail/Sistema nascoste)` : "";
+    const bridges = s.cross_course_edges ? ` · ${s.cross_course_edges} ponti tra corsi` : "";
+    meta.textContent = `${nodes.length} nodi visibili · ${edges.length} collegamenti${bridges}${extra}`;
+  }
+
+  const banner = $("#graphModeBanner");
+  const bannerTxt = $("#graphModeBannerText");
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  if (banner && bannerTxt) {
+    if (g.linkMode && g.linkSourceId) {
+      const src = byId.get(g.linkSourceId);
+      bannerTxt.textContent = `Collega "${src?.label || "nota"}" — clicca un nodo sul grafo o sceglilo nel pannello`;
+      banner.classList.remove("hidden");
+    } else if (g.pathMode) {
+      if (!g.pathStartId) {
+        bannerTxt.textContent = "Percorso A→B: clicca il nodo di partenza (A)";
+      } else {
+        const startN = byId.get(g.pathStartId);
+        bannerTxt.textContent = `Partenza: "${startN?.label || "A"}" — ora clicca il nodo di arrivo (B)`;
+      }
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+
+  $("#graphPathModeBtn")?.classList.toggle("active", g.pathMode);
+  $("#graphToggleMail")?.classList.toggle("active", g.showMail);
+  $("#graphToggleMail")?.setAttribute("aria-pressed", String(g.showMail));
+  $("#graphToggleSystem")?.classList.toggle("active", g.showSystem);
+  $("#graphToggleSystem")?.setAttribute("aria-pressed", String(g.showSystem));
+  $("#graphSrsLegend")?.classList.toggle("hidden", g.layoutMode !== "srs");
+}
+
+function updateGraphSearchMatches() {
+  const sq = state.graph.search.trim().toLowerCase();
+  const { nodes } = getVisibleGraph();
+  if (!sq) {
+    state.graph.searchMatches = [];
+    state.graph.searchIdx = 0;
+    const cnt = $("#graphSearchCount");
+    if (cnt) cnt.classList.add("hidden");
+    return;
+  }
+  const matches = nodes.filter(
+    (n) => n.label.toLowerCase().includes(sq) || (n.course_label || "").toLowerCase().includes(sq)
+  );
+  state.graph.searchMatches = matches.map((n) => n.id);
+  if (state.graph.searchIdx >= matches.length) state.graph.searchIdx = 0;
+  const cnt = $("#graphSearchCount");
+  if (cnt) {
+    cnt.textContent = `${matches.length}`;
+    cnt.classList.remove("hidden");
+  }
+}
+
+function updateZoomHudLabel() {
+  const lbl = $("#graphZoomLabel");
+  if (lbl) lbl.textContent = `${Math.round(state.graph.zoom * 100)}%`;
+}
+
+function animateCameraTo(camX, camY, zoom) {
+  state.graph.targetCamX = camX;
+  state.graph.targetCamY = camY;
+  state.graph.targetZoom = Math.max(0.32, Math.min(3.4, zoom));
+  state.graph.animatingCam = true;
+}
+
+function fitGraphToView(subsetIds = null, immediate = false) {
+  const wrap = $("#graphCanvasWrap");
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 40 || rect.height < 40) return;
+
+  const { nodes } = getVisibleGraph();
+  const pool = subsetIds && subsetIds.length
+    ? nodes.filter((n) => subsetIds.includes(n.id))
+    : nodes;
+  if (!pool.length) {
+    animateCameraTo(0, 0, 1);
+    return;
+  }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of pool) {
+    if (n.x < minX) minX = n.x;
+    if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.y > maxY) maxY = n.y;
+  }
+  const spanX = Math.max(180, maxX - minX + 120);
+  const spanY = Math.max(160, maxY - minY + 110);
+  const zoom = Math.max(0.42, Math.min(1.55, Math.min((rect.width * 0.84) / spanX, (rect.height * 0.82) / spanY)));
+  const cx = -(minX + maxX) / 2;
+  const cy = -(minY + maxY) / 2;
+  if (immediate) {
+    state.graph.camX = cx;
+    state.graph.camY = cy;
+    state.graph.zoom = zoom;
+    state.graph.targetCamX = cx;
+    state.graph.targetCamY = cy;
+    state.graph.targetZoom = zoom;
+    state.graph.animatingCam = false;
+    updateZoomHudLabel();
+  } else {
+    animateCameraTo(cx, cy, zoom);
+  }
+}
+
+function focusNodeInCamera(nodeId) {
+  const n = state.graph.nodes.find((item) => item.id === nodeId);
+  if (!n) return;
+  const targetZ = Math.max(state.graph.zoom, 1.15);
+  animateCameraTo(-n.x, -n.y, targetZ);
+}
+
+function computeShortestPath(startId, endId) {
+  if (!startId || !endId || startId === endId) return null;
+  const g = state.graph;
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  const allow = (n) => {
+    if (!n) return false;
+    if (n.category === "mail" && !g.showMail) return false;
+    if (n.category === "system" && !g.showSystem) return false;
+    return true;
+  };
+  const adj = new Map();
+  for (const e of g.edges) {
+    if (!allow(byId.get(e.source)) || !allow(byId.get(e.target))) continue;
+    if (!adj.has(e.source)) adj.set(e.source, []);
+    if (!adj.has(e.target)) adj.set(e.target, []);
+    adj.get(e.source).push(e.target);
+    adj.get(e.target).push(e.source);
+  }
+  const queue = [startId];
+  const parent = new Map([[startId, null]]);
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (cur === endId) break;
+    for (const nb of adj.get(cur) || []) {
+      if (!parent.has(nb)) {
+        parent.set(nb, cur);
+        queue.push(nb);
+      }
+    }
+  }
+  if (!parent.has(endId)) return null;
+  const order = [];
+  let cur = endId;
+  while (cur) {
+    order.push(cur);
+    cur = parent.get(cur);
+  }
+  order.reverse();
+  return order;
+}
+
+function clearGraphPath() {
+  state.graph.pathMode = false;
+  state.graph.pathStartId = null;
+  state.graph.pathEndId = null;
+  state.graph.pathNodeIds = new Set();
+  state.graph.pathOrder = [];
+  state.graph.pathEdgeKeys = new Set();
+  updateGraphMetaBanner();
+  renderGraphInspector();
+}
+
+function cancelGraphLinkMode() {
+  state.graph.linkMode = false;
+  state.graph.linkSourceId = null;
+  $("#graphLinkPicker")?.classList.add("hidden");
+  updateGraphMetaBanner();
+}
+
+function selectGraphNode(nodeId, centerCam = false) {
+  state.graph.selectedId = nodeId || null;
+  if (!nodeId) {
+    state.graph.localDepth = 0;
+  }
+  renderGraphInspector();
+  updateGraphMetaBanner();
+  if (centerCam && nodeId) {
+    focusNodeInCamera(nodeId);
+  }
+}
+
+function renderLinkPickerOptions() {
+  const box = $("#graphLinkOptions");
+  const srcId = state.graph.linkSourceId || state.graph.selectedId;
+  if (!box || !srcId) return;
+  const q = ($("#graphLinkSearch")?.value || "").trim().toLowerCase();
+  const neighbors = new Set();
+  for (const e of state.graph.edges) {
+    if (e.source === srcId) neighbors.add(e.target);
+    if (e.target === srcId) neighbors.add(e.source);
+  }
+  const candidates = state.graph.nodes
+    .filter((n) => {
+      if (n.id === srcId || n.is_noise || neighbors.has(n.id)) return false;
+      if (!q) return true;
+      return n.label.toLowerCase().includes(q) || (n.course_label || "").toLowerCase().includes(q);
+    })
+    .slice(0, 14);
+
+  if (!candidates.length) {
+    box.innerHTML = `<div class="panel-sub">Nessun altro nodo trovato.</div>`;
+    return;
+  }
+  box.innerHTML = candidates
+    .map(
+      (n) => `
+      <button class="graph-neighbor-item" data-link-target="${escHtml(n.id)}" type="button">
+        <span class="graph-neighbor-main">
+          <span class="gdot" style="background:${graphNodeColor(n)}"></span>
+          <span class="graph-neighbor-title">${escHtml(n.label)}</span>
+        </span>
+        <span class="pill-mini">${escHtml(n.course_label || GRAPH_CAT_LABELS[n.category] || "")}</span>
+      </button>
+    `
+    )
+    .join("");
+}
+
+async function linkGraphNodes(sourceId, targetId) {
+  if (!sourceId || !targetId || sourceId === targetId) return;
+  try {
+    const res = await apiPost("/api/graph/link", {
+      source_path: sourceId,
+      target_path: targetId,
+    });
+    if (res.already_linked) {
+      toast("Le due note sono già collegate.", "info");
+    } else {
+      toast(`Collegamento bidirezionale creato: ${res.source_stem} ↔ ${res.target_stem}`, "success");
+    }
+    if (res.graph) {
+      applyGraphPayload(res.graph, true);
+    }
+    cancelGraphLinkMode();
+    selectGraphNode(sourceId, false);
+    refreshOverview();
+  } catch (err) {
+    toast(`Errore collegamento: ${err.message}`, "error");
+  }
+}
+
+function renderGraphInspector() {
+  const ws = $("#graphWorkspace");
+  const insp = $("#graphInspector");
+  if (!ws || !insp) return;
+
+  const node = state.graph.nodes.find((n) => n.id === state.graph.selectedId);
+  const hasPath = (state.graph.pathOrder || []).length >= 2;
+  if (!node && !hasPath) {
+    ws.classList.remove("has-inspector");
+    insp.classList.add("hidden");
+    return;
+  }
+
+  ws.classList.add("has-inspector");
+  insp.classList.remove("hidden");
+
+  const activeNode = node || state.graph.nodes.find((n) => n.id === state.graph.pathOrder[0]);
+  if (!activeNode) return;
+
+  const badges = [];
+  badges.push(`<span class="insp-badge"><span class="gdot" style="background:${graphNodeColor(activeNode)}"></span>${escHtml(GRAPH_CAT_LABELS[activeNode.category] || activeNode.category)}</span>`);
+  if (activeNode.course_label) {
+    badges.push(`<span class="insp-badge">${escHtml(activeNode.course_label)}</span>`);
+  }
+  if (activeNode.is_bridge) {
+    badges.push(`<span class="insp-badge bridge">Ponte tra corsi</span>`);
+  }
+  $("#graphInspBadges").innerHTML = badges.join("");
+  $("#graphInspTitle").textContent = activeNode.label;
+  $("#graphInspExcerpt").textContent = activeNode.excerpt || "Nessuna anteprima testuale disponibile.";
+
+  const srsBox = $("#graphInspSrs");
+  if (srsBox) {
+    if (activeNode.category === "atomic") {
+      const p = Number(activeNode.padronanza ?? 0);
+      const pct = Math.min(100, Math.round((p / 5) * 100));
+      const color = p >= 3 ? "var(--green)" : p > 0 ? "var(--amber)" : "var(--rose)";
+      const dueTxt = activeNode.due ? " · Da ripassare oggi" : activeNode.prossimo_ripasso ? ` · Prossimo: ${activeNode.prossimo_ripasso}` : "";
+      srsBox.innerHTML = `
+        <div>Padronanza SRS: <strong>${p}/5</strong>${escHtml(dueTxt)}</div>
+        <div class="insp-srs-bar"><span style="width:${pct}%;background:${color}"></span></div>
+      `;
+      srsBox.classList.remove("hidden");
+    } else {
+      srsBox.classList.add("hidden");
+    }
+  }
+
+  document.querySelectorAll("#graphFocusTabs [data-gfocus]").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.gfocus) === Number(state.graph.localDepth));
+  });
+
+  const linkDisable = activeNode.is_noise;
+  const linkBtn = $("#graphInspLinkBtn");
+  if (linkBtn) {
+    linkBtn.disabled = linkDisable;
+    linkBtn.title = linkDisable ? "Non disponibile per Mail IED o note di sistema" : "Crea [[wikilink]] bidirezionale";
+  }
+
+  const pathCard = $("#graphPathCard");
+  if (pathCard) {
+    if (hasPath) {
+      const byId = new Map(state.graph.nodes.map((n) => [n.id, n]));
+      const hops = state.graph.pathOrder.length - 1;
+      $("#graphPathTitle").textContent = `Percorso concettuale (${hops} passaggi)`;
+      $("#graphPathChain").innerHTML = state.graph.pathOrder
+        .map((pid, idx) => {
+          const pn = byId.get(pid);
+          const sep = idx > 0 ? '<span class="muted">→</span>' : "";
+          return `${sep}<button class="path-node-btn" data-nav-node="${escHtml(pid)}" type="button">${escHtml(pn?.label || pid)}</button>`;
+        })
+        .join("");
+      pathCard.classList.remove("hidden");
+    } else {
+      pathCard.classList.add("hidden");
+    }
+  }
+
+  const byId = new Map(state.graph.nodes.map((n) => [n.id, n]));
+  const neighbors = [];
+  for (const e of state.graph.edges) {
+    if (e.source === activeNode.id && byId.has(e.target)) {
+      neighbors.push({ node: byId.get(e.target), cross: e.cross_course });
+    } else if (e.target === activeNode.id && byId.has(e.source)) {
+      neighbors.push({ node: byId.get(e.source), cross: e.cross_course });
+    }
+  }
+  neighbors.sort((a, b) => Number(b.cross) - Number(a.cross) || (b.node.degree - a.node.degree));
+  $("#graphNeighborTitle").textContent = `Collegamenti diretti (${neighbors.length})`;
+  const listEl = $("#graphNeighborList");
+  if (!neighbors.length) {
+    listEl.innerHTML = `<div class="panel-sub">Nessun collegamento diretto trovato.</div>`;
+  } else {
+    listEl.innerHTML = neighbors
+      .map(
+        ({ node: nb, cross }) => `
+        <button class="graph-neighbor-item" data-nav-node="${escHtml(nb.id)}" type="button">
+          <span class="graph-neighbor-main">
+            <span class="gdot" style="background:${graphNodeColor(nb)}"></span>
+            <span class="graph-neighbor-title">${escHtml(nb.label)}</span>
+          </span>
+          <span class="pill-mini">${cross ? "Ponte" : escHtml(GRAPH_CAT_LABELS[nb.category] || "")}</span>
+        </button>
+      `
+      )
+      .join("");
+  }
+
+  if (state.graph.linkMode) {
+    $("#graphLinkPicker")?.classList.remove("hidden");
+    renderLinkPickerOptions();
+  }
+}
+
+function applyGraphPayload(data, preservePositions = false) {
+  const prevPos = new Map(state.graph.nodes.map((n) => [n.id, { x: n.x, y: n.y, vx: n.vx, vy: n.vy }]));
+  const clusters = data.clusters || [];
+  const anchors = new Map();
+  const count = Math.max(1, clusters.length);
+  clusters.forEach((c, idx) => {
+    const ang = -Math.PI / 2 + (idx / count) * Math.PI * 2;
+    anchors.set(c.id, { x: Math.cos(ang) * 200, y: Math.sin(ang) * 200 });
+  });
+
+  state.graph.clusters = clusters;
+  state.graph.stats = data.stats || {};
+  state.graph.edges = data.edges || [];
+  state.graph.nodes = (data.nodes || []).map((n, i, arr) => {
+    const old = preservePositions ? prevPos.get(n.id) : null;
+    if (old) {
+      return { ...n, x: old.x, y: old.y, vx: old.vx, vy: old.vy };
+    }
+    const anchor = anchors.get(n.course_id);
+    const ang = (i / Math.max(1, arr.length)) * Math.PI * 2;
+    const rad = anchor ? 65 + (i % 4) * 26 : 110 + (i % 4) * 38;
+    return {
+      ...n,
+      x: (anchor ? anchor.x : 0) + Math.cos(ang) * rad,
+      y: (anchor ? anchor.y : 0) + Math.sin(ang) * rad,
+      vx: 0,
+      vy: 0,
+    };
+  });
+
+  populateGraphCourseFilter();
+  if (!preservePositions) {
+    state.graph.ticks = 0;
+    state.graph.autoFitted = false;
+  }
+  updateGraphSearchMatches();
+  updateGraphMetaBanner();
+  renderGraphInspector();
+}
+
+async function loadConceptGraph() {
+  try {
+    const data = await apiGet("/api/graph");
+    applyGraphPayload(data, false);
+    startGraphSimulation();
+  } catch (err) {
+    toast(`Errore grafo: ${err.message}`, "error");
+  }
 }
 
 function startGraphSimulation() {
@@ -1373,125 +1933,285 @@ function startGraphSimulation() {
   };
   resize();
 
-  const byId = new Map(state.graph.nodes.map((n) => [n.id, n]));
-  const visibleSet = () => {
-    const fc = state.graph.filterCat;
-    return new Set(
-      state.graph.nodes
-        .filter((n) => {
-          if (fc === "all") return true;
-          if (fc === "lessons") return n.category === "lessons" || n.category === "handwritten";
-          return n.category === fc;
-        })
-        .map((n) => n.id)
-    );
-  };
-
-  let ticks = 0;
   const step = () => {
     if (state.currentView !== "graph") return;
-    const vis = visibleSet();
-    const nodes = state.graph.nodes.filter((n) => vis.has(n.id));
+    const g = state.graph;
     const rect = wrap.getBoundingClientRect();
-    const cx = rect.width / 2;
-    const cy = rect.height / 2;
+    if (Math.floor(rect.width * (window.devicePixelRatio || 1)) !== canvas.width ||
+        Math.floor(rect.height * (window.devicePixelRatio || 1)) !== canvas.height) {
+      resize();
+    }
 
-    if (ticks < 240 || state.graph.dragging) {
-      ticks += 1;
+    const { nodes, edges, visSet, adj, byId } = getVisibleGraph();
+    const anchors = computeClusterAnchors();
+
+    if (g.ticks < 240 || g.dragging) {
+      g.ticks += 1;
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
-        a.vx += -a.x * 0.0015;
-        a.vy += -a.y * 0.0015;
+        if (g.layoutMode === "cluster") {
+          const anc = anchors.get(a.course_id) || { x: 0, y: 0 };
+          a.vx += (anc.x - a.x) * 0.014;
+          a.vy += (anc.y - a.y) * 0.014;
+        } else {
+          a.vx += -a.x * 0.0012;
+          a.vy += -a.y * 0.0012;
+        }
         for (let j = i + 1; j < nodes.length; j++) {
           const b = nodes[j];
           const dx = b.x - a.x || 0.5;
           const dy = b.y - a.y || 0.5;
-          const d2 = Math.max(90, dx * dx + dy * dy);
-          const f = 4400 / d2;
+          const d2 = Math.max(120, dx * dx + dy * dy);
+          const f = 4800 / d2;
           const dist = Math.sqrt(d2);
           const fx = (f * dx) / dist;
           const fy = (f * dy) / dist;
-          a.vx -= fx; a.vy -= fy;
-          b.vx += fx; b.vy += fy;
+          a.vx -= fx;
+          a.vy -= fy;
+          b.vx += fx;
+          b.vy += fy;
         }
       }
-      for (const e of state.graph.edges) {
-        if (!vis.has(e.source) || !vis.has(e.target)) continue;
+      for (const e of edges) {
         const a = byId.get(e.source);
         const b = byId.get(e.target);
         if (!a || !b) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-        const force = (dist - 145) * 0.012;
+        const targetDist = g.layoutMode === "cluster" && e.cross_course ? 230 : 145;
+        const k = e.cross_course && g.layoutMode === "cluster" ? 0.005 : 0.013;
+        const force = (dist - targetDist) * k;
         const fx = (force * dx) / dist;
         const fy = (force * dy) / dist;
-        a.vx += fx; a.vy += fy;
-        b.vx -= fx; b.vy -= fy;
+        a.vx += fx;
+        a.vy += fy;
+        b.vx -= fx;
+        b.vy -= fy;
       }
       for (const n of nodes) {
-        if (state.graph.dragging === n) continue;
-        n.vx *= 0.84;
-        n.vy *= 0.84;
-        n.x = Math.max(-cx + 52, Math.min(cx - 52, n.x + n.vx));
-        n.y = Math.max(-cy + 28, Math.min(cy - 28, n.y + n.vy));
+        if (g.dragging === n) continue;
+        n.vx *= 0.82;
+        n.vy *= 0.82;
+        n.x += n.vx;
+        n.y += n.vy;
+      }
+      if (!g.autoFitted && g.ticks >= 110) {
+        g.autoFitted = true;
+        fitGraphToView(null, false);
       }
     }
+
+    if (g.animatingCam) {
+      g.camX += (g.targetCamX - g.camX) * 0.16;
+      g.camY += (g.targetCamY - g.camY) * 0.16;
+      g.zoom += (g.targetZoom - g.zoom) * 0.16;
+      updateZoomHudLabel();
+      if (
+        Math.abs(g.targetCamX - g.camX) < 0.4 &&
+        Math.abs(g.targetCamY - g.camY) < 0.4 &&
+        Math.abs(g.targetZoom - g.zoom) < 0.003
+      ) {
+        g.camX = g.targetCamX;
+        g.camY = g.targetCamY;
+        g.zoom = g.targetZoom;
+        g.animatingCam = false;
+      }
+    }
+
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const toScreen = (wx, wy) => ({
+      sx: cx + (wx + g.camX) * g.zoom,
+      sy: cy + (wy + g.camY) * g.zoom,
+    });
 
     ctx.clearRect(0, 0, rect.width, rect.height);
     const isLight = document.documentElement.getAttribute("data-theme") === "light";
-    const hov = state.graph.hovered;
-    const sq = state.graph.search.trim().toLowerCase();
-    const hovNeighbors = new Set();
 
-    for (const e of state.graph.edges) {
-      if (!vis.has(e.source) || !vis.has(e.target)) continue;
+    // Cluster halos & headings
+    if (g.layoutMode === "cluster") {
+      const grouped = new Map();
+      for (const n of nodes) {
+        if (!grouped.has(n.course_id)) grouped.set(n.course_id, []);
+        grouped.get(n.course_id).push(n);
+      }
+      for (const [cid, groupNodes] of grouped.entries()) {
+        if (!groupNodes.length) continue;
+        let gx = 0, gy = 0;
+        for (const gn of groupNodes) {
+          gx += gn.x;
+          gy += gn.y;
+        }
+        gx /= groupNodes.length;
+        gy /= groupNodes.length;
+        let maxR = 64;
+        for (const gn of groupNodes) {
+          maxR = Math.max(maxR, Math.hypot(gn.x - gx, gn.y - gy) + 34);
+        }
+        const anc = anchors.get(cid) || { label: cid, color: "#6366f1" };
+        const centerScr = toScreen(gx, gy);
+        const scrR = maxR * g.zoom;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(centerScr.sx, centerScr.sy, scrR, 0, Math.PI * 2);
+        ctx.fillStyle = isLight ? "rgba(99, 102, 241, 0.05)" : "rgba(148, 163, 184, 0.05)";
+        ctx.fill();
+        ctx.strokeStyle = isLight ? "rgba(100, 116, 139, 0.16)" : "rgba(148, 163, 184, 0.15)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = anc.color;
+        ctx.textAlign = "center";
+        ctx.fillText(anc.label.toUpperCase(), centerScr.sx, Math.max(16, centerScr.sy - scrR - 6));
+        ctx.restore();
+      }
+    }
+
+    const focusNodeId = g.hovered?.id || g.selectedId;
+    const focusNeighbors = focusNodeId ? adj.get(focusNodeId) || new Set() : new Set();
+    const hasPath = (g.pathEdgeKeys?.size || 0) > 0;
+    const matchSet = new Set(g.searchMatches || []);
+
+    // Draw edges
+    for (const e of edges) {
       const a = byId.get(e.source);
       const b = byId.get(e.target);
       if (!a || !b) continue;
-      const activeEdge = hov && (hov.id === a.id || hov.id === b.id);
-      if (activeEdge) {
-        hovNeighbors.add(a.id);
-        hovNeighbors.add(b.id);
-      }
+      const p1 = toScreen(a.x, a.y);
+      const p2 = toScreen(b.x, b.y);
+      const eKey = graphEdgeKey(a.id, b.id);
+      const isPathEdge = g.pathEdgeKeys.has(eKey);
+      const isFocusEdge = focusNodeId && (a.id === focusNodeId || b.id === focusNodeId);
+
+      ctx.save();
       ctx.beginPath();
-      ctx.moveTo(cx + a.x, cy + a.y);
-      ctx.lineTo(cx + b.x, cy + b.y);
-      ctx.strokeStyle = activeEdge
-        ? "#818cf8"
-        : isLight
-        ? "rgba(100,116,139,0.22)"
-        : "rgba(148,163,184,0.16)";
-      ctx.lineWidth = activeEdge ? 1.8 : 1;
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+      if (isPathEdge) {
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 3.2;
+      } else if (isFocusEdge) {
+        ctx.strokeStyle = e.cross_course ? "#fbbf24" : "#818cf8";
+        ctx.lineWidth = 1.9;
+      } else if (focusNodeId || hasPath) {
+        ctx.strokeStyle = isLight ? "rgba(100,116,139,0.08)" : "rgba(148,163,184,0.07)";
+        ctx.lineWidth = 1;
+      } else if (e.cross_course) {
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = isLight ? "rgba(217,119,6,0.36)" : "rgba(251,191,36,0.30)";
+        ctx.lineWidth = 1.3;
+      } else {
+        ctx.strokeStyle = isLight ? "rgba(100,116,139,0.22)" : "rgba(148,163,184,0.16)";
+        ctx.lineWidth = 1;
+      }
       ctx.stroke();
+      ctx.restore();
     }
 
-    const fc = state.graph.filterCat;
+    // Draw nodes & collect label candidates
+    const labelCandidates = [];
+    const pathOrderMap = new Map((g.pathOrder || []).map((pid, idx) => [pid, idx + 1]));
+
     for (const n of nodes) {
-      const r = 4.5 + Math.min(8, Math.sqrt(n.degree || 0) * 1.9);
-      const match = sq && n.label.toLowerCase().includes(sq);
-      const isHov = hov && hov.id === n.id;
-      const isNeighbor = hovNeighbors.has(n.id);
+      const { sx, sy } = toScreen(n.x, n.y);
+      if (sx < -40 || sx > rect.width + 40 || sy < -40 || sy > rect.height + 40) continue;
+
+      const visDeg = adj.get(n.id)?.size ?? n.degree ?? 0;
+      const baseR = 4.5 + Math.min(7.5, Math.sqrt(visDeg) * 1.8);
+      const isSel = g.selectedId === n.id;
+      const isHov = g.hovered?.id === n.id;
+      const isPath = g.pathNodeIds.has(n.id);
+      const isMatch = matchSet.has(n.id);
+      const isNeighbor = focusNeighbors.has(n.id);
+      const isLinkSrc = g.linkMode && g.linkSourceId === n.id;
+      const r = (isSel || isHov || isPath || isMatch ? baseR + 2.4 : baseR) * Math.min(1.35, Math.max(0.75, Math.sqrt(g.zoom)));
+
+      let alpha = 0.95;
+      if (matchSet.size > 0 && !isMatch && !isHov && !isSel) {
+        alpha = 0.22;
+      } else if (hasPath && !isPath && !isHov && !isSel) {
+        alpha = 0.25;
+      } else if (focusNodeId && !isSel && !isHov && !isNeighbor && !isPath) {
+        alpha = 0.28;
+      }
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
       ctx.beginPath();
-      ctx.arc(cx + n.x, cy + n.y, isHov || match ? r + 2.5 : r, 0, Math.PI * 2);
-      ctx.fillStyle = graphNodeColor(n.category);
-      ctx.globalAlpha = sq && !match && !isHov ? 0.3 : hov && !isHov && !isNeighbor ? 0.45 : 0.95;
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = graphNodeColor(n);
       ctx.fill();
-      ctx.globalAlpha = 1;
+
+      if (isSel || isHov || isPath || isMatch || isLinkSrc || n.is_bridge) {
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
+        ctx.lineWidth = isPath || isSel ? 2.2 : 1.4;
+        ctx.strokeStyle = isLinkSrc
+          ? "#22c55e"
+          : isPath
+          ? "#fbbf24"
+          : isSel
+          ? "#ffffff"
+          : isMatch || isHov
+          ? "#818cf8"
+          : "rgba(251, 191, 36, 0.55)";
+        ctx.stroke();
+      }
+
+      const stepNum = pathOrderMap.get(n.id);
+      if (stepNum) {
+        ctx.globalAlpha = 1;
+        ctx.font = "700 9.5px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#0a0e17";
+        ctx.fillText(String(stepNum), sx, sy + 3.2);
+      }
+      ctx.restore();
 
       const isHub = n.category === "courses" || n.category === "areas" || n.category === "projects";
-      const showLabel = isHov || isNeighbor || match || isHub || (fc !== "all" && nodes.length <= 24);
-      if (showLabel) {
-        const label = n.label.slice(0, 30) + (n.label.length > 30 ? "…" : "");
-        ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
-        const tx = cx + n.x + r + 5;
-        const ty = cy + n.y + 3.5;
-        const tw = ctx.measureText(label).width;
-        ctx.fillStyle = isLight ? "rgba(255,255,255,0.82)" : "rgba(10,14,23,0.78)";
-        ctx.fillRect(tx - 3, ty - 10, tw + 6, 13.5);
-        ctx.fillStyle = isHov || match ? "#818cf8" : isLight ? "#0f172a" : "#e2e8f0";
-        ctx.fillText(label, tx, ty);
+      let priority = 0;
+      if (isSel || isHov || isPath || isMatch) priority = 3;
+      else if (isNeighbor || isHub) priority = 2;
+      else if (g.zoom >= 1.1 || (g.filterCat !== "all" && nodes.length <= 28) || g.localDepth > 0) priority = 1;
+
+      if (priority > 0) {
+        labelCandidates.push({ n, sx, sy, r, priority, visDeg, isSel, isHov, isPath, isMatch });
       }
+    }
+
+    // Anti-overlap label rendering
+    labelCandidates.sort((a, b) => b.priority - a.priority || b.visDeg - a.visDeg);
+    const placedBoxes = [];
+    ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
+    for (const item of labelCandidates) {
+      const label = item.n.label.slice(0, 32) + (item.n.label.length > 32 ? "…" : "");
+      const tw = ctx.measureText(label).width;
+      const tx = item.sx + item.r + 6;
+      const ty = item.sy + 3.5;
+      const box = { l: tx - 4, t: ty - 11, r: tx + tw + 4, b: ty + 4 };
+      if (box.r > rect.width - 4 || box.t < 4 || box.b > rect.height - 4) continue;
+
+      if (item.priority < 3) {
+        const overlaps = placedBoxes.some(
+          (b) => !(box.r < b.l || box.l > b.r || box.b < b.t || box.t > b.b)
+        );
+        if (overlaps) continue;
+      }
+      placedBoxes.push(box);
+
+      ctx.fillStyle = isLight ? "rgba(255,255,255,0.86)" : "rgba(10,14,23,0.84)";
+      ctx.fillRect(box.l, box.t, box.r - box.l, box.b - box.t);
+      ctx.fillStyle = item.isPath
+        ? "#fbbf24"
+        : item.isHov || item.isSel || item.isMatch
+        ? "#818cf8"
+        : isLight
+        ? "#0f172a"
+        : "#e2e8f0";
+      ctx.fillText(label, tx, ty);
     }
 
     state.graph.rafId = requestAnimationFrame(step);
@@ -1511,72 +2231,344 @@ function initReviewAndGraphControls() {
     renderReviewStage();
   });
 
+  $("#graphModeTabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-gmode]");
+    if (!btn) return;
+    const mode = btn.dataset.gmode;
+    if (state.graph.layoutMode === mode) return;
+    state.graph.layoutMode = mode;
+    document.querySelectorAll("#graphModeTabs [data-gmode]").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    if (mode === "force" || mode === "cluster") {
+      state.graph.ticks = 0;
+      state.graph.autoFitted = false;
+    }
+    updateGraphMetaBanner();
+    renderGraphInspector();
+  });
+
+  $("#graphCourseFilter")?.addEventListener("change", (e) => {
+    state.graph.courseFilter = e.target.value;
+    updateGraphSearchMatches();
+    updateGraphMetaBanner();
+    fitGraphToView(null, false);
+  });
+
   $("#graphLegend")?.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-gcat]");
     if (!chip) return;
     state.graph.filterCat = chip.dataset.gcat;
-    $("#graphLegend").querySelectorAll(".legend-chip").forEach((c) => {
+    $("#graphLegend").querySelectorAll("[data-gcat]").forEach((c) => {
       c.classList.toggle("active", c === chip);
     });
+    updateGraphSearchMatches();
+    updateGraphMetaBanner();
+  });
+
+  $("#graphToggleMail")?.addEventListener("click", () => {
+    state.graph.showMail = !state.graph.showMail;
+    updateGraphSearchMatches();
+    updateGraphMetaBanner();
+  });
+
+  $("#graphToggleSystem")?.addEventListener("click", () => {
+    state.graph.showSystem = !state.graph.showSystem;
+    updateGraphSearchMatches();
+    updateGraphMetaBanner();
   });
 
   $("#graphSearchInput")?.addEventListener("input", (e) => {
     state.graph.search = e.target.value;
+    state.graph.searchIdx = 0;
+    updateGraphSearchMatches();
   });
 
-  $("#graphResetBtn")?.addEventListener("click", loadConceptGraph);
+  $("#graphSearchInput")?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const matches = state.graph.searchMatches || [];
+    if (!matches.length) {
+      toast("Nessun nodo corrispondente nella vista corrente.", "info");
+      return;
+    }
+    const targetId = matches[state.graph.searchIdx % matches.length];
+    state.graph.searchIdx = (state.graph.searchIdx + 1) % matches.length;
+    selectGraphNode(targetId, true);
+  });
+
+  $("#graphZoomInBtn")?.addEventListener("click", () => {
+    animateCameraTo(state.graph.camX, state.graph.camY, state.graph.zoom * 1.25);
+  });
+  $("#graphZoomOutBtn")?.addEventListener("click", () => {
+    animateCameraTo(state.graph.camX, state.graph.camY, state.graph.zoom / 1.25);
+  });
+  $("#graphResetBtn")?.addEventListener("click", () => {
+    fitGraphToView(null, false);
+  });
+
+  $("#graphPathModeBtn")?.addEventListener("click", () => {
+    cancelGraphLinkMode();
+    if (state.graph.pathMode) {
+      clearGraphPath();
+      return;
+    }
+    state.graph.pathMode = true;
+    state.graph.pathStartId = null;
+    state.graph.pathEndId = null;
+    state.graph.pathNodeIds = new Set();
+    state.graph.pathOrder = [];
+    state.graph.pathEdgeKeys = new Set();
+    updateGraphMetaBanner();
+  });
+
+  $("#graphModeBannerCancel")?.addEventListener("click", () => {
+    cancelGraphLinkMode();
+    clearGraphPath();
+  });
+
+  $("#graphBridgesBtn")?.addEventListener("click", async () => {
+    const btn = $("#graphBridgesBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiPost("/api/actions/graph-bridges", {});
+      toast("Ricerca Ponti AI avviata: controlla la Dashboard per i suggerimenti.", "success");
+      const jobsRes = await apiGet("/api/jobs");
+      renderJobsFeed(jobsRes.jobs || []);
+      manageJobPolling(jobsRes.jobs || []);
+      if (res.job?.status === "error") {
+        toast(res.job.error || "Errore Ponti AI", "error");
+      }
+    } catch (err) {
+      toast(`Errore Ponti AI: ${err.message}`, "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  // Inspector controls
+  $("#graphInspectorClose")?.addEventListener("click", () => {
+    cancelGraphLinkMode();
+    selectGraphNode(null, false);
+    if (!state.graph.pathOrder.length) {
+      $("#graphWorkspace")?.classList.remove("has-inspector");
+      $("#graphInspector")?.classList.add("hidden");
+    }
+  });
+
+  $("#graphFocusTabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-gfocus]");
+    if (!btn) return;
+    state.graph.localDepth = Number(btn.dataset.gfocus) || 0;
+    renderGraphInspector();
+    updateGraphMetaBanner();
+    fitGraphToView(null, false);
+  });
+
+  $("#graphInspOpenBtn")?.addEventListener("click", () => {
+    if (state.graph.selectedId) openNoteDrawer(state.graph.selectedId);
+  });
+
+  $("#graphInspObsidianBtn")?.addEventListener("click", () => {
+    if (state.graph.selectedId) apiPost("/api/actions/open-obsidian", { path: state.graph.selectedId });
+  });
+
+  $("#graphInspPathBtn")?.addEventListener("click", () => {
+    if (!state.graph.selectedId) return;
+    cancelGraphLinkMode();
+    state.graph.pathMode = true;
+    state.graph.pathStartId = state.graph.selectedId;
+    state.graph.pathEndId = null;
+    state.graph.pathNodeIds = new Set([state.graph.selectedId]);
+    state.graph.pathOrder = [];
+    state.graph.pathEdgeKeys = new Set();
+    updateGraphMetaBanner();
+  });
+
+  $("#graphInspLinkBtn")?.addEventListener("click", () => {
+    if (!state.graph.selectedId) return;
+    clearGraphPath();
+    if (state.graph.linkMode) {
+      cancelGraphLinkMode();
+      return;
+    }
+    state.graph.linkMode = true;
+    state.graph.linkSourceId = state.graph.selectedId;
+    if ($("#graphLinkSearch")) $("#graphLinkSearch").value = "";
+    $("#graphLinkPicker")?.classList.remove("hidden");
+    renderLinkPickerOptions();
+    updateGraphMetaBanner();
+  });
+
+  $("#graphLinkSearch")?.addEventListener("input", renderLinkPickerOptions);
+
+  $("#graphLinkOptions")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-link-target]");
+    if (!btn) return;
+    const srcId = state.graph.linkSourceId || state.graph.selectedId;
+    linkGraphNodes(srcId, btn.dataset.linkTarget);
+  });
+
+  $("#graphPathClearBtn")?.addEventListener("click", clearGraphPath);
+
+  $("#graphInspector")?.addEventListener("click", (e) => {
+    const navBtn = e.target.closest("[data-nav-node]");
+    if (!navBtn) return;
+    selectGraphNode(navBtn.dataset.navNode, true);
+  });
 
   const canvas = $("#graphCanvas");
   const wrap = $("#graphCanvasWrap");
   const tooltip = $("#graphTooltip");
   if (!canvas || !wrap) return;
 
-  const findNodeAt = (clientX, clientY) => {
+  const clientToWorld = (clientX, clientY) => {
     const rect = wrap.getBoundingClientRect();
-    const px = clientX - rect.left - rect.width / 2;
-    const py = clientY - rect.top - rect.height / 2;
-    return state.graph.nodes.find((n) => {
-      const r = 8 + Math.min(8, Math.sqrt(n.degree || 0) * 1.9);
-      return (n.x - px) ** 2 + (n.y - py) ** 2 <= r * r;
-    });
+    const g = state.graph;
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    return {
+      wx: (sx - rect.width / 2) / g.zoom - g.camX,
+      wy: (sy - rect.height / 2) / g.zoom - g.camY,
+      sx,
+      sy,
+      rect,
+    };
+  };
+
+  const findNodeAt = (clientX, clientY) => {
+    const { wx, wy } = clientToWorld(clientX, clientY);
+    const { nodes, adj } = getVisibleGraph();
+    const tol = 10 / Math.max(0.5, state.graph.zoom);
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const n = nodes[i];
+      const deg = adj.get(n.id)?.size ?? n.degree ?? 0;
+      const r = 4.5 + Math.min(7.5, Math.sqrt(deg) * 1.8) + tol;
+      if ((n.x - wx) ** 2 + (n.y - wy) ** 2 <= r * r) {
+        return n;
+      }
+    }
+    return null;
   };
 
   let moved = false;
   canvas.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    state.graph.animatingCam = false;
     const node = findNodeAt(e.clientX, e.clientY);
+    moved = false;
     if (node) {
       state.graph.dragging = node;
-      moved = false;
+      canvas.style.cursor = "grabbing";
+    } else {
+      state.graph.panning = true;
+      state.graph.panStartX = e.clientX;
+      state.graph.panStartY = e.clientY;
+      canvas.style.cursor = "grabbing";
     }
   });
+
   window.addEventListener("mousemove", (e) => {
     if (state.currentView !== "graph") return;
-    if (state.graph.dragging) {
-      const rect = wrap.getBoundingClientRect();
-      state.graph.dragging.x = e.clientX - rect.left - rect.width / 2;
-      state.graph.dragging.y = e.clientY - rect.top - rect.height / 2;
-      moved = true;
+    const g = state.graph;
+    if (g.dragging) {
+      const { wx, wy } = clientToWorld(e.clientX, e.clientY);
+      if (Math.hypot(wx - g.dragging.x, wy - g.dragging.y) > 2) moved = true;
+      g.dragging.x = wx;
+      g.dragging.y = wy;
+      return;
+    }
+    if (g.panning) {
+      const dx = e.clientX - g.panStartX;
+      const dy = e.clientY - g.panStartY;
+      if (Math.hypot(dx, dy) > 2) moved = true;
+      g.camX += dx / g.zoom;
+      g.camY += dy / g.zoom;
+      g.targetCamX = g.camX;
+      g.targetCamY = g.camY;
+      g.panStartX = e.clientX;
+      g.panStartY = e.clientY;
       return;
     }
     const node = findNodeAt(e.clientX, e.clientY);
-    state.graph.hovered = node || null;
+    g.hovered = node || null;
     canvas.style.cursor = node ? "pointer" : "grab";
     if (node && tooltip) {
       const rect = wrap.getBoundingClientRect();
-      tooltip.textContent = `${node.label} (${node.degree} link)`;
-      tooltip.style.left = `${Math.min(rect.width - 200, e.clientX - rect.left + 12)}px`;
-      tooltip.style.top = `${Math.max(8, e.clientY - rect.top - 28)}px`;
+      const srsPart = node.category === "atomic" ? ` · Padronanza ${node.padronanza ?? 0}/5` : "";
+      tooltip.textContent = `${node.label} (${node.course_label || "Nota"} · ${node.degree} link${srsPart})`;
+      tooltip.style.left = `${Math.min(rect.width - 240, e.clientX - rect.left + 12)}px`;
+      tooltip.style.top = `${Math.max(8, e.clientY - rect.top - 30)}px`;
       tooltip.classList.remove("hidden");
     } else if (tooltip) {
       tooltip.classList.add("hidden");
     }
   });
+
   window.addEventListener("mouseup", () => {
-    if (state.graph.dragging && !moved) {
-      openNoteDrawer(state.graph.dragging.path);
+    const g = state.graph;
+    if (g.dragging && !moved) {
+      const clicked = g.dragging;
+      if (g.linkMode && g.linkSourceId && clicked.id !== g.linkSourceId && !clicked.is_noise) {
+        linkGraphNodes(g.linkSourceId, clicked.id);
+      } else if (g.pathMode) {
+        if (!g.pathStartId) {
+          g.pathStartId = clicked.id;
+          g.pathNodeIds = new Set([clicked.id]);
+          updateGraphMetaBanner();
+        } else if (clicked.id !== g.pathStartId) {
+          const order = computeShortestPath(g.pathStartId, clicked.id);
+          if (!order) {
+            toast("Nessun percorso concettuale collega questi due nodi.", "error");
+          } else {
+            g.pathEndId = clicked.id;
+            g.pathOrder = order;
+            g.pathNodeIds = new Set(order);
+            const eKeys = new Set();
+            for (let i = 0; i < order.length - 1; i++) {
+              eKeys.add(graphEdgeKey(order[i], order[i + 1]));
+            }
+            g.pathEdgeKeys = eKeys;
+            g.pathMode = false;
+            g.selectedId = clicked.id;
+            updateGraphMetaBanner();
+            renderGraphInspector();
+            fitGraphToView(order, false);
+          }
+        }
+      } else {
+        selectGraphNode(clicked.id, false);
+      }
     }
-    state.graph.dragging = null;
+    g.dragging = null;
+    g.panning = false;
+    if (canvas) canvas.style.cursor = g.hovered ? "pointer" : "grab";
   });
+
+  canvas.addEventListener("dblclick", (e) => {
+    const node = findNodeAt(e.clientX, e.clientY);
+    if (node) openNoteDrawer(node.path);
+  });
+
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (state.currentView !== "graph") return;
+      e.preventDefault();
+      const { wx, wy, sx, sy, rect } = clientToWorld(e.clientX, e.clientY);
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const newZoom = Math.max(0.32, Math.min(3.4, state.graph.zoom * factor));
+      state.graph.zoom = newZoom;
+      state.graph.camX = (sx - rect.width / 2) / newZoom - wx;
+      state.graph.camY = (sy - rect.height / 2) / newZoom - wy;
+      state.graph.targetZoom = newZoom;
+      state.graph.targetCamX = state.graph.camX;
+      state.graph.targetCamY = state.graph.camY;
+      state.graph.animatingCam = false;
+      updateZoomHudLabel();
+    },
+    { passive: false }
+  );
 }
 
 /* GitHub Versions Controller */

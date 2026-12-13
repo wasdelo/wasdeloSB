@@ -55,6 +55,7 @@ tags:
 ## 🔗 Collegamenti
 - Corso: [[Corso - Fondamenti di Marketing Culturale]]
 - Lezione precedente: [[Lezione G01 - Strategia, design e tecnologia]]
+- Lezione successiva: [[Lezione G03 - Costruire mondi possibili]]
 - Area: [[MOC - Comunicazione e Marketing]], [[MOC - Letture, Filosofia e Lingue]]
 - Testi collegati (in vault): [[Bogdanov - Essays in Tektology]], [[Bourdieu - The Forms of Capital]], [[Chesbrough - Open Innovation]], [[Trans Europe Halles - Design Handbook for Cultural Centres]], [[Trans Europe Halles - Managing Independent Cultural Centres]]
 - Appunti a mano: [[Appunti a mano - Fondamenti di Marketing Culturale - Strategia Design Tecnologia e Reti]], [[Appunti a mano - Fondamenti di Marketing Culturale - Tektologia Regimi Economici e Forme Giuridiche]]

@@ -35,5 +35,5 @@ Dall'incrocio tra teoria critica e metodologia del progetto emergono tre leve in
 ## 🔗 Collegamenti
 - **Contesto / MOC:** [[MOC - Comunicazione e Marketing]], [[MOC - Letture, Filosofia e Lingue]]
 - **Fonti:** [[Appunti a mano - Fondamenti di Marketing Culturale - Strategia Design Tecnologia e Reti]], [[Lezione G01 - Strategia, design e tecnologia]], [[Bourdieu - The Forms of Capital]], [[Calvino - Lezioni americane]]
-- **Concetti correlati:** [[Sistema Integrato Strategia Design Tecnologia (Z-X-Y)]], [[Abduzione Indisciplinata nel Progetto]], [[Circuito Estrattivo tra Capitale Simbolico e Lavoro Gratuito]], [[Effetto Framing e Multicanalità]], [[Brand come Sistema Semiotico Polisemico e Narrativo]]
+- **Concetti correlati:** [[Sistema Integrato Strategia Design Tecnologia (Z-X-Y)]], [[Abduzione Indisciplinata nel Progetto]], [[Circuito Estrattivo tra Capitale Simbolico e Lavoro Gratuito]], [[Effetto Framing e Multicanalità]], [[Brand come Sistema Semiotico Polisemico e Narrativo]], [[Worldbuilding Situato, Worlding e Realismo Capitalista]], [[Vincolo Combinatorio e Igiene Progettuale (Oulipo e Propaganda Game)]]
 - **In contrasto con:** Spontaneismo privo di metodo o eterodirezione burocratica calata dall'alto

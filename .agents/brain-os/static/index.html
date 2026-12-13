@@ -362,29 +362,116 @@
 
         <!-- CONCEPT GRAPH VIEW -->
         <section id="view-graph" class="view">
-          <div class="list-header">
+          <div class="list-header graph-header">
             <div>
               <h2>Grafo dei Concetti</h2>
               <p class="panel-sub" id="graphMetaLabel">Mappa interattiva dei collegamenti tra corsi, Note Atomiche, MOC e progetti.</p>
             </div>
             <div class="graph-controls">
-              <input id="graphSearchInput" class="input-compact" type="search" placeholder="Evidenzia nodo…">
-              <button id="graphResetBtn" class="btn btn-secondary btn-sm" type="button">Centra vista</button>
+              <div class="graph-search-wrap">
+                <input id="graphSearchInput" class="input-compact" type="search" placeholder="Cerca nodo (Invio)…">
+                <span id="graphSearchCount" class="graph-search-count hidden"></span>
+              </div>
+              <div class="graph-segmented" id="graphModeTabs" role="tablist" aria-label="Modalità grafo">
+                <button class="seg-btn active" data-gmode="force" type="button">Forze</button>
+                <button class="seg-btn" data-gmode="cluster" type="button">Cluster Corsi</button>
+                <button class="seg-btn" data-gmode="srs" type="button">Padronanza SRS</button>
+              </div>
+              <button id="graphBridgesBtn" class="btn btn-primary btn-sm" type="button" title="Chiedi all'AI nuovi ponti tra corsi diversi">Ponti AI</button>
             </div>
           </div>
 
-          <div class="graph-legend" id="graphLegend">
-            <button class="legend-chip active" data-gcat="all" type="button">Tutti</button>
-            <button class="legend-chip" data-gcat="courses" type="button"><span class="gdot g-courses"></span>Corsi</button>
-            <button class="legend-chip" data-gcat="atomic" type="button"><span class="gdot g-atomic"></span>Note Atomiche</button>
-            <button class="legend-chip" data-gcat="projects" type="button"><span class="gdot g-projects"></span>Progetti</button>
-            <button class="legend-chip" data-gcat="areas" type="button"><span class="gdot g-areas"></span>MOC</button>
-            <button class="legend-chip" data-gcat="lessons" type="button"><span class="gdot g-lessons"></span>Lezioni &amp; Appunti</button>
+          <div class="graph-toolbar">
+            <div class="graph-toolbar-left">
+              <select id="graphCourseFilter" class="select-compact" title="Filtra per corso">
+                <option value="all">Tutti i corsi</option>
+              </select>
+              <div class="graph-legend" id="graphLegend">
+                <button class="legend-chip active" data-gcat="all" type="button">Tutti</button>
+                <button class="legend-chip" data-gcat="courses" type="button"><span class="gdot g-courses"></span>Corsi</button>
+                <button class="legend-chip" data-gcat="atomic" type="button"><span class="gdot g-atomic"></span>Note Atomiche</button>
+                <button class="legend-chip" data-gcat="projects" type="button"><span class="gdot g-projects"></span>Progetti</button>
+                <button class="legend-chip" data-gcat="areas" type="button"><span class="gdot g-areas"></span>MOC</button>
+                <button class="legend-chip" data-gcat="lessons" type="button"><span class="gdot g-lessons"></span>Lezioni &amp; Appunti</button>
+                <button class="legend-chip" data-gcat="sources" type="button"><span class="gdot g-sources"></span>Libri &amp; Fonti</button>
+              </div>
+            </div>
+            <div class="graph-toolbar-right">
+              <button id="graphToggleMail" class="legend-chip toggle-chip" type="button" aria-pressed="false"><span class="gdot g-mail"></span>Mail IED</button>
+              <button id="graphToggleSystem" class="legend-chip toggle-chip" type="button" aria-pressed="false"><span class="gdot g-system"></span>Sistema</button>
+              <button id="graphPathModeBtn" class="btn btn-secondary btn-sm" type="button">Percorso A→B</button>
+            </div>
           </div>
 
-          <div class="graph-canvas-wrap" id="graphCanvasWrap">
-            <canvas id="graphCanvas"></canvas>
-            <div id="graphTooltip" class="graph-tooltip hidden"></div>
+          <div class="graph-workspace" id="graphWorkspace">
+            <div class="graph-canvas-wrap" id="graphCanvasWrap">
+              <canvas id="graphCanvas"></canvas>
+              <div id="graphModeBanner" class="graph-mode-banner hidden">
+                <span id="graphModeBannerText"></span>
+                <button id="graphModeBannerCancel" class="btn btn-secondary btn-xs" type="button">Annulla</button>
+              </div>
+              <div class="graph-zoom-hud">
+                <button id="graphZoomOutBtn" class="hud-btn" type="button" title="Zoom out">−</button>
+                <span id="graphZoomLabel" class="hud-zoom-val">100%</span>
+                <button id="graphZoomInBtn" class="hud-btn" type="button" title="Zoom in">+</button>
+                <button id="graphResetBtn" class="hud-btn hud-fit" type="button" title="Adatta tutto alla vista">Adatta</button>
+              </div>
+              <div id="graphSrsLegend" class="graph-srs-legend hidden">
+                <span><i class="gdot srs-dot-due"></i>Da ripassare (0)</span>
+                <span><i class="gdot srs-dot-mid"></i>In corso (1–2)</span>
+                <span><i class="gdot srs-dot-high"></i>Consolidata (3–5)</span>
+                <span><i class="gdot srs-dot-other"></i>Non atomica</span>
+              </div>
+              <div id="graphTooltip" class="graph-tooltip hidden"></div>
+            </div>
+
+            <aside id="graphInspector" class="graph-inspector hidden" aria-label="Dettaglio nodo">
+              <div class="insp-head">
+                <div class="insp-badges" id="graphInspBadges"></div>
+                <button id="graphInspectorClose" class="icon-btn" type="button" title="Chiudi ispettore">✕</button>
+              </div>
+              <h3 class="insp-title" id="graphInspTitle">—</h3>
+              <div id="graphInspSrs" class="insp-srs hidden"></div>
+              <p class="insp-excerpt" id="graphInspExcerpt"></p>
+
+              <div class="insp-section">
+                <div class="insp-label-row">
+                  <span class="insp-label">Focus locale</span>
+                </div>
+                <div class="graph-segmented graph-segmented-full" id="graphFocusTabs">
+                  <button class="seg-btn active" data-gfocus="0" type="button">Tutto</button>
+                  <button class="seg-btn" data-gfocus="1" type="button">1° grado</button>
+                  <button class="seg-btn" data-gfocus="2" type="button">2° grado</button>
+                </div>
+              </div>
+
+              <div class="insp-actions">
+                <button id="graphInspOpenBtn" class="btn btn-primary btn-sm" type="button">Apri nota</button>
+                <button id="graphInspObsidianBtn" class="btn btn-secondary btn-sm" type="button">Obsidian</button>
+                <button id="graphInspPathBtn" class="btn btn-secondary btn-sm" type="button">Percorso da qui</button>
+                <button id="graphInspLinkBtn" class="btn btn-secondary btn-sm" type="button">Collega a…</button>
+              </div>
+
+              <div id="graphLinkPicker" class="insp-link-picker hidden">
+                <input id="graphLinkSearch" class="input-compact" type="search" placeholder="Cerca nota da collegare o clicca sul grafo…">
+                <div id="graphLinkOptions" class="insp-link-options"></div>
+              </div>
+
+              <div id="graphPathCard" class="insp-path-card hidden">
+                <div class="insp-label-row">
+                  <span class="insp-label" id="graphPathTitle">Percorso concettuale</span>
+                  <button id="graphPathClearBtn" class="btn btn-secondary btn-xs" type="button">Chiudi</button>
+                </div>
+                <div id="graphPathChain" class="graph-path-chain"></div>
+              </div>
+
+              <div class="insp-neighbors-wrap">
+                <div class="insp-label-row">
+                  <span class="insp-label" id="graphNeighborTitle">Collegamenti diretti</span>
+                </div>
+                <div id="graphNeighborList" class="graph-neighbor-list"></div>
+              </div>
+            </aside>
           </div>
         </section>
 

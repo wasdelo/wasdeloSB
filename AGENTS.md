@@ -33,3 +33,9 @@ Quando operi in questo workspace:
 5. **Profilo, Log Conoscenza & Lint (AI Second Brain 2026)**
    - Usa `99 - Sistema/Profilo wasdelo.md` come riferimento di stile, contesto Master IED e preferenze operative.
    - Registra le operazioni rilevanti (ingest, distillazioni, ricerche salvate, audit) in `99 - Sistema/Log Conoscenza.md` e verifica periodicamente la salute del grafo con la skill `/lint-vault`.
+
+<!-- graphicle:start (added by graphicle setup; graphicle disconnect removes it) -->
+## Graphicle
+Use the `graphicle` MCP server for where or how something works, for questions across files or history, and before changing unfamiliar code: `recall_project` or `query_graph` with the question, then `get_node` and `get_neighbors` for one symbol; answers cite file and lines. For an exact identifier you already know, grep is enough.
+Without the server, run `graphicle context "<question>"` in a terminal.
+<!-- graphicle:end -->
