@@ -22,6 +22,7 @@ PID_FILE = RUNTIME_DIR / "server.pid"
 HEARTBEAT_FILE = RUNTIME_DIR / "workspace_heartbeat"
 PAUSED_FILE = RUNTIME_DIR / "paused"
 LOG_FILE = RUNTIME_DIR / "server.log"
+AGENT_ENV_FILE = RUNTIME_DIR / "agent_env.json"
 
 
 def drain_hook_stdin() -> None:
@@ -72,6 +73,25 @@ def touch_heartbeat() -> None:
     ensure_runtime_dir()
     HEARTBEAT_FILE.write_text(str(time.time()), encoding="utf-8")
     os.chmod(HEARTBEAT_FILE, 0o600)
+
+
+def sync_agent_env() -> None:
+    ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+    if not ls_addr:
+        return
+    ensure_runtime_dir()
+    payload: dict[str, str] = {
+        "ANTIGRAVITY_LS_ADDRESS": ls_addr,
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+    if csrf:
+        payload["ANTIGRAVITY_CSRF_TOKEN"] = csrf
+    proj = os.environ.get("ANTIGRAVITY_PROJECT_ID", "").strip()
+    if proj:
+        payload["ANTIGRAVITY_PROJECT_ID"] = proj
+    AGENT_ENV_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.chmod(AGENT_ENV_FILE, 0o600)
 
 
 def start_server_detached() -> None:
@@ -148,6 +168,7 @@ def cmd_ensure() -> int:
     try:
         PAUSED_FILE.unlink(missing_ok=True)
         touch_heartbeat()
+        sync_agent_env()
         start_server_detached()
     except Exception:
         pass
@@ -158,6 +179,7 @@ def cmd_ensure() -> int:
 def cmd_touch() -> int:
     try:
         touch_heartbeat()
+        sync_agent_env()
         if not PAUSED_FILE.exists() and not is_port_open():
             start_server_detached()
     except Exception:

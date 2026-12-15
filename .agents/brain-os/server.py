@@ -49,6 +49,7 @@ STATE_FILE = DATA_DIR / "state.json"
 PID_FILE = DATA_DIR / "server.pid"
 HEARTBEAT_FILE = DATA_DIR / "workspace_heartbeat"
 PAUSED_FILE = DATA_DIR / "paused"
+AGENT_ENV_FILE = DATA_DIR / "agent_env.json"
 IDLE_TIMEOUT_SEC = int(os.environ.get("WASDELO_IDLE_TIMEOUT", "900"))
 BRAIN_DIR = Path.home() / ".gemini/antigravity/brain"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -427,9 +428,29 @@ def extract_latest_reply(path: Path, min_step_idx: int) -> tuple[str | None, int
     return reply, reply_idx, max_idx
 
 
+def load_antigravity_env() -> dict[str, str]:
+    env = os.environ.copy()
+    try:
+        if AGENT_ENV_FILE.is_file():
+            raw = json.loads(AGENT_ENV_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for key in (
+                    "ANTIGRAVITY_LS_ADDRESS",
+                    "ANTIGRAVITY_CSRF_TOKEN",
+                    "ANTIGRAVITY_PROJECT_ID",
+                ):
+                    val = raw.get(key)
+                    if isinstance(val, str) and val.strip():
+                        env[key] = val.strip()
+    except Exception:
+        pass
+    return env
+
+
 def get_conversation_run_state(conv_id: str) -> str | None:
-    ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "")
-    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "")
+    env = load_antigravity_env()
+    ls_addr = env.get("ANTIGRAVITY_LS_ADDRESS", "")
+    csrf = env.get("ANTIGRAVITY_CSRF_TOKEN", "")
     if not ls_addr or not csrf or not conv_id:
         return None
     url = f"http://{ls_addr}/product.v1.ConversationService/GetConversation"
@@ -486,6 +507,18 @@ def dispatch_agent_job(prompt: str, label: str, kind: str) -> dict[str, Any]:
     persist_job(job)
 
     def worker() -> None:
+        env = load_antigravity_env()
+        if not env.get("ANTIGRAVITY_LS_ADDRESS"):
+            job["status"] = "error"
+            job["error"] = (
+                "Antigravity non risulta collegato a questo workspace: apri Antigravity sul Second Brain "
+                "(oppure esegui /sync-moodle in chat) per usare le azioni AI."
+            )
+            job["finished_at"] = now_iso()
+            job["elapsed"] = round(time.time() - started_ts, 1)
+            persist_job(job)
+            return
+
         conv_id = ""
         prev_step_idx = -1
         with STATE_LOCK:
@@ -499,6 +532,7 @@ def dispatch_agent_job(prompt: str, label: str, kind: str) -> dict[str, Any]:
                 [agentapi, "send-message", "--as-user", conv_id, prompt],
                 capture_output=True,
                 text=True,
+                env=env,
             )
             if res.returncode == 0:
                 sent = True
@@ -510,6 +544,7 @@ def dispatch_agent_job(prompt: str, label: str, kind: str) -> dict[str, Any]:
                 [agentapi, "new-conversation", "--title=wasdelo brain OS", prompt],
                 capture_output=True,
                 text=True,
+                env=env,
             )
             if res.returncode != 0:
                 job["status"] = "error"
@@ -593,6 +628,68 @@ def dispatch_agent_job(prompt: str, label: str, kind: str) -> dict[str, Any]:
     return job
 
 
+def _subprocess_clean_env() -> dict[str, str]:
+    env = dict(os.environ)
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        v = env.get(k, "")
+        if "127.0.0.1" in v or "localhost" in v.lower():
+            env.pop(k, None)
+    for k in (
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "REQUESTS_CA_BUNDLE",
+    ):
+        v = env.get(k, "")
+        if v and ("proxy_cert" in v or "exebox-cert" in v or not Path(v).exists()):
+            env.pop(k, None)
+    env["SECOND_BRAIN_VAULT"] = str(VAULT_ROOT)
+    env["WASDELO_UI_DATA_DIR"] = str(DATA_DIR)
+    return env
+
+
+def run_native_job(label: str, kind: str, fn: Any) -> dict[str, Any]:
+    job_id = str(uuid.uuid4())[:8]
+    started_ts = time.time()
+    job: dict[str, Any] = {
+        "id": job_id,
+        "kind": kind,
+        "label": label,
+        "status": "running",
+        "started_at": now_iso(),
+        "started_ts": started_ts,
+        "finished_at": None,
+        "elapsed": 0,
+        "conversation_id": "",
+        "reply": "",
+        "error": "",
+    }
+    persist_job(job)
+
+    def worker() -> None:
+        try:
+            res = fn() or {}
+            job["elapsed"] = round(time.time() - started_ts, 1)
+            job["finished_at"] = now_iso()
+            if res.get("ok"):
+                job["status"] = "done"
+                job["reply"] = str(res.get("reply") or "Operazione completata.")
+            else:
+                job["status"] = "error"
+                job["error"] = str(res.get("error") or "Errore durante l'esecuzione.")
+                if res.get("needs_credentials"):
+                    job["needs_credentials"] = True
+        except Exception as exc:
+            job["elapsed"] = round(time.time() - started_ts, 1)
+            job["finished_at"] = now_iso()
+            job["status"] = "error"
+            job["error"] = str(exc)
+        persist_job(job)
+
+    threading.Thread(target=worker, daemon=True).start()
+    return job
+
+
 def scan_vault(vault_root: Path) -> dict[str, Any]:
     notes: list[dict[str, Any]] = []
     attachments: list[dict[str, Any]] = []
@@ -648,6 +745,8 @@ def scan_vault(vault_root: Path) -> dict[str, Any]:
                 category = "areas"
             elif rel.startswith("03 - Risorse/Mail IED/"):
                 category = "mail"
+            elif rel.startswith("03 - Risorse/WhatsApp/"):
+                category = "whatsapp"
             elif rel.startswith("03 - Risorse/Fonti/"):
                 category = "sources"
             else:
@@ -888,6 +987,7 @@ def build_overview_payload(vault_root: Path) -> dict[str, Any]:
         "handwritten": sum(1 for n in notes if n["category"] == "handwritten"),
         "atomic": sum(1 for n in notes if n["category"] == "atomic"),
         "mail": sum(1 for n in notes if n["category"] == "mail"),
+        "whatsapp": sum(1 for n in notes if n["category"] == "whatsapp"),
         "projects": sum(1 for n in notes if n["category"] == "projects"),
         "inbox": sum(1 for n in notes if n["category"] == "inbox"),
         "daily": sum(1 for n in notes if n["category"] == "daily"),
@@ -1264,7 +1364,7 @@ def build_graph_payload(vault_root: Path) -> dict[str, Any]:
     is_noise_map: dict[str, bool] = {}
     for p in valid_paths:
         cat = note_by_path[p]["category"]
-        noise = cat in ("mail", "system")
+        noise = cat in ("mail", "system", "whatsapp")
         is_noise_map[p] = noise
         c_list = [] if noise else path_courses.get(p, [])
         primary_course[p] = c_list[0] if c_list else "trasversale"
@@ -1298,7 +1398,7 @@ def build_graph_payload(vault_root: Path) -> dict[str, Any]:
         noise = is_noise_map[p]
         if cat == "mail":
             mail_nodes += 1
-        elif cat == "system":
+        elif cat in ("system", "whatsapp"):
             system_nodes += 1
         c_list = [] if noise else path_courses.get(p, [])
         cid = primary_course[p]
@@ -1456,6 +1556,93 @@ def run_vault_lint(vault_root: Path) -> dict[str, Any]:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.lint_vault(vault_root)
+
+
+_WA_MODULE_CACHE: Any = None
+_WA_MODULE_LOCK = threading.Lock()
+_MOODLE_MODULE_CACHE: Any = None
+_MOODLE_MODULE_LOCK = threading.Lock()
+
+
+def load_moodle_module(vault_root: Path) -> Any:
+    global _MOODLE_MODULE_CACHE
+    with _MOODLE_MODULE_LOCK:
+        if _MOODLE_MODULE_CACHE is not None:
+            return _MOODLE_MODULE_CACHE
+        moodle_script = vault_root / ".agents/skills/sync-moodle/scripts/sync_moodle_ied.py"
+        if not moodle_script.is_file():
+            raise FileNotFoundError("Script sync_moodle_ied.py non trovato")
+        spec = importlib.util.spec_from_file_location("wbo_sync_moodle", str(moodle_script))
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Impossibile caricare sync_moodle_ied.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MOODLE_MODULE_CACHE = mod
+        return mod
+
+
+def load_whatsapp_module(vault_root: Path) -> Any:
+    global _WA_MODULE_CACHE
+    with _WA_MODULE_LOCK:
+        if _WA_MODULE_CACHE is not None:
+            return _WA_MODULE_CACHE
+        wa_script = vault_root / ".agents/skills/sync-whatsapp/scripts/sync_whatsapp.py"
+        if not wa_script.is_file():
+            raise FileNotFoundError("Script sync_whatsapp.py non trovato")
+        spec = importlib.util.spec_from_file_location("wbo_sync_whatsapp", str(wa_script))
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Impossibile caricare sync_whatsapp.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _WA_MODULE_CACHE = mod
+        return mod
+
+
+def build_whatsapp_status_payload(vault_root: Path) -> dict[str, Any]:
+    mod = load_whatsapp_module(vault_root)
+    cfg = mod.load_config(vault_root, bootstrap_docker=True)
+    status = mod.get_session_status(cfg)
+
+    reg_path = vault_root / "99 - Sistema/Sync WhatsApp.md"
+    last_sync = ""
+    total_imported = 0
+    total_ignored = 0
+    if reg_path.is_file():
+        meta, _ = parse_frontmatter(reg_path.read_text(encoding="utf-8", errors="ignore"))
+        last_sync = str(meta.get("ultimo_sync") or "")
+        total_imported = _safe_int(meta.get("totale_importati"), 0)
+        total_ignored = _safe_int(meta.get("totale_ignorati"), 0)
+
+    index = scan_vault(vault_root)
+    wa_notes = sorted(
+        [n for n in index["notes"] if n["category"] == "whatsapp"],
+        key=lambda x: (str(x["meta"].get("data") or ""), x["mtime"]),
+        reverse=True,
+    )
+    notes_list = [
+        {
+            "title": n["title"],
+            "path": n["path"],
+            "gruppo": str(n["meta"].get("gruppo") or ""),
+            "data": str(n["meta"].get("data") or ""),
+            "messaggi_salvati": _safe_int(n["meta"].get("messaggi_salvati"), 0),
+            "excerpt": n["excerpt"],
+            "mtime_str": n["mtime_str"],
+        }
+        for n in wa_notes[:80]
+    ]
+
+    return {
+        "waha_reachable": status["waha_reachable"],
+        "session_status": status["session_status"],
+        "me": status.get("me"),
+        "error": status.get("error", ""),
+        "monitored_groups": cfg.get("monitored_groups", []),
+        "last_sync": last_sync,
+        "total_imported": total_imported,
+        "total_ignored": total_ignored,
+        "notes": notes_list,
+    }
 
 
 def save_structured_vault_note(
@@ -2290,6 +2477,40 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.send_json(build_github_payload(VAULT_ROOT))
         elif path == "/api/mail":
             self.send_json(build_mail_payload(VAULT_ROOT))
+        elif path == "/api/whatsapp/status":
+            try:
+                self.send_json(build_whatsapp_status_payload(VAULT_ROOT))
+            except Exception as exc:
+                self.send_json({"waha_reachable": False, "session_status": "ERROR", "error": str(exc)}, 500)
+        elif path == "/api/whatsapp/qr":
+            try:
+                mod = load_whatsapp_module(VAULT_ROOT)
+                cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+                png_bytes, err = mod.fetch_qr_png(cfg)
+                if not png_bytes:
+                    self.send_json({"error": err or "QR non disponibile"}, 404)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(png_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(png_bytes)
+            except Exception as exc:
+                self.send_json({"error": str(exc)}, 500)
+        elif path == "/api/whatsapp/groups":
+            try:
+                mod = load_whatsapp_module(VAULT_ROOT)
+                cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+                self.send_json({"ok": True, "groups": mod.list_groups(cfg)})
+            except Exception as exc:
+                self.send_json({"error": str(exc)}, 500)
+        elif path == "/api/moodle/credentials":
+            try:
+                mod = load_moodle_module(VAULT_ROOT)
+                self.send_json(mod.get_credentials_status(VAULT_ROOT))
+            except Exception as exc:
+                self.send_json({"configured": False, "username": "", "error": str(exc)}, 500)
         elif path == "/api/jobs":
             with STATE_LOCK:
                 jobs = sorted(JOBS.values(), key=lambda x: x.get("started_ts", 0), reverse=True)[:20]
@@ -2302,6 +2523,18 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Job non trovato"}, 404)
             else:
                 self.send_json(job)
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_DELETE(self) -> None:
+        mark_activity()
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/moodle/credentials":
+            try:
+                mod = load_moodle_module(VAULT_ROOT)
+                self.send_json(mod.delete_credentials(VAULT_ROOT))
+            except Exception as exc:
+                self.send_json({"error": str(exc)}, 500)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -2328,24 +2561,106 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.handle_recording(data)
         elif path == "/api/quick-note":
             self.handle_quick_note(data)
+        elif path == "/api/moodle/credentials":
+            try:
+                mod = load_moodle_module(VAULT_ROOT)
+                res = mod.save_credentials(
+                    VAULT_ROOT,
+                    str(data.get("username") or ""),
+                    str(data.get("password") or ""),
+                )
+                self.send_json(res)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, 400)
+            except Exception as exc:
+                self.send_json({"error": str(exc)}, 500)
         elif path == "/api/actions/moodle-sync":
-            prompt = (
-                "Esegui la sincronizzazione completa di LEARN IED leggendo e seguendo fedelmente "
-                "`.agents/skills/sync-moodle/SKILL.md` per tutti i 4 corsi monitorati "
-                "(Salvini 6831, Tartaglia 6882, Di Loreto 6879, Bastianetto 6887), "
-                "aggiorna `99 - Sistema/Sync Moodle IED.md`, le note corso e le MOC pertinenti, "
-                "evita duplicati via SHA-256 e rispondi in italiano a wasdelo con un riepilogo sintetico dei risultati."
-            )
-            job = dispatch_agent_job(prompt, "Sync Moodle IED", "moodle-sync")
+            try:
+                mod = load_moodle_module(VAULT_ROOT)
+                creds_status = mod.get_credentials_status(VAULT_ROOT)
+            except Exception as exc:
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+                return
+            if not creds_status.get("configured"):
+                self.send_json(
+                    {
+                        "ok": False,
+                        "needs_credentials": True,
+                        "error": "Inserisci le credenziali LEARN IED per avviare il sync automatico.",
+                    }
+                )
+                return
+
+            def _do_moodle_sync() -> dict[str, Any]:
+                script = VAULT_ROOT / ".agents/skills/sync-moodle/scripts/sync_moodle_ied.py"
+                proc = subprocess.run(
+                    [sys.executable, str(script), "--sync"],
+                    cwd=str(VAULT_ROOT),
+                    capture_output=True,
+                    text=True,
+                    env=_subprocess_clean_env(),
+                    timeout=240,
+                )
+                raw = (proc.stdout or "").strip()
+                try:
+                    out = json.loads(raw) if raw else {}
+                except json.JSONDecodeError:
+                    out = {}
+                if not out.get("ok"):
+                    return {
+                        "ok": False,
+                        "needs_credentials": bool(out.get("needs_credentials")),
+                        "error": out.get("error") or proc.stderr.strip() or raw or f"Sync Moodle fallito ({proc.returncode})",
+                    }
+                imp = out.get("imported") or []
+                errs = out.get("errors") or []
+                if imp:
+                    files_str = ", ".join(f"{x['file']} (corso {x['course_id']})" for x in imp)
+                    reply = f"Sync Moodle IED ({out.get('synced_at')}): importati {len(imp)} nuovi file ({files_str}). Saltati {out.get('skipped_duplicates', 0)} duplicati."
+                else:
+                    reply = f"Sync Moodle IED ({out.get('synced_at')}): tutti i {out.get('courses_checked', 4)} corsi monitorati sono già allineati (0 nuovi file, {out.get('skipped_duplicates', 0)} duplicati saltati)."
+                if errs:
+                    reply += " Avvisi: " + "; ".join(errs[:3])
+                return {"ok": True, "reply": reply}
+
+            job = run_native_job("Sync Moodle IED", "moodle-sync", _do_moodle_sync)
             self.send_json({"ok": True, "job": job})
         elif path == "/api/actions/mail-sync":
-            prompt = (
-                "Esegui la sincronizzazione incrementale della casella Mail IED leggendo e seguendo "
-                "`.agents/skills/sync-mail-ied/SKILL.md`: lancia `python3 \".agents/skills/sync-mail-ied/scripts/sync_mail_ied.py\" --json`, "
-                "segnala eventuali nuove scadenze o allegati in italiano a wasdelo (senza includere password o dati privati) "
-                "e aggiorna `99 - Sistema/Log Conoscenza.md` se ci sono novità."
-            )
-            job = dispatch_agent_job(prompt, "Sync Mail IED", "mail-sync")
+            def _do_mail_sync() -> dict[str, Any]:
+                script = VAULT_ROOT / ".agents/skills/sync-mail-ied/scripts/sync_mail_ied.py"
+                if not script.is_file():
+                    return {"ok": False, "error": "Script sync_mail_ied.py non trovato."}
+                proc = subprocess.run(
+                    [sys.executable, str(script), "--json"],
+                    cwd=str(VAULT_ROOT),
+                    capture_output=True,
+                    text=True,
+                    env=_subprocess_clean_env(),
+                    timeout=180,
+                )
+                raw = (proc.stdout or "").strip()
+                if proc.returncode != 0 and not raw.startswith("{"):
+                    return {"ok": False, "error": proc.stderr.strip() or raw or f"Sync Mail fallito ({proc.returncode})"}
+                try:
+                    out = json.loads(raw)
+                except json.JSONDecodeError:
+                    return {"ok": False, "error": proc.stderr.strip() or raw or "Output non valido da sync_mail_ied.py"}
+                new_imp = out.get("new_imported") or []
+                att_n = out.get("attachments_saved", 0)
+                if new_imp:
+                    log_path = VAULT_ROOT / "99 - Sistema/Log Conoscenza.md"
+                    if log_path.is_file():
+                        today = dt.date.today().strftime("%Y-%m-%d")
+                        entry = f"- **{today} — Sync Mail IED:** importate {len(new_imp)} nuove email ({att_n} allegati)."
+                        cur_log = log_path.read_text(encoding="utf-8", errors="ignore")
+                        if entry not in cur_log:
+                            log_path.write_text(cur_log.rstrip() + "\n" + entry + "\n", encoding="utf-8")
+                    reply = f"Sync Mail IED ({out.get('synced_at')}): importate {len(new_imp)} nuove email e {att_n} allegati."
+                else:
+                    reply = f"Sync Mail IED ({out.get('synced_at')}): nessuna nuova email ({out.get('new_skipped', 0)} filtrate, {out.get('total_imported', 0)} totali)."
+                return {"ok": True, "reply": reply}
+
+            job = run_native_job("Sync Mail IED", "mail-sync", _do_mail_sync)
             self.send_json({"ok": True, "job": job})
         elif path == "/api/actions/open-obsidian":
             rel = (data.get("path") or "").strip()
@@ -2366,14 +2681,20 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.handle_chat(data)
         elif path == "/api/review/grade":
             self.handle_review_grade(data)
-        elif path == "/api/actions/lint":
-            prompt = (
-                "Esegui l'audit completo del Second Brain leggendo e seguendo `.agents/skills/lint-vault/SKILL.md`: "
-                "lancia `lint_vault.py --json`, individua note orfane, fonti da distillare e ponti trasversali tra corsi, "
-                "proponi o applica fix sicuri senza mai eliminare file dell'utente, aggiorna `99 - Sistema/Log Conoscenza.md` "
-                "e rispondi in italiano a wasdelo con il resoconto."
-            )
-            job = dispatch_agent_job(prompt, "Lint Vault AI", "lint-ai")
+        elif path in ("/api/actions/lint", "/api/actions/lint-vault"):
+            def _do_lint_vault() -> dict[str, Any]:
+                rep = run_vault_lint(VAULT_ROOT)
+                if rep.get("error"):
+                    return {"ok": False, "error": str(rep["error"])}
+                s = rep.get("summary") or {}
+                reply = (
+                    f"Lint Vault completato: Salute {rep.get('health_score', 0)}/100 · "
+                    f"YAML errori: {s.get('yaml_errors', 0)} · Wikilink rotti: {s.get('broken_wikilinks', 0)} · "
+                    f"Orfane: {s.get('orphan_notes', 0)} · Da distillare: {s.get('pending_distillation', 0)}."
+                )
+                return {"ok": True, "reply": reply}
+
+            job = run_native_job("Lint Vault", "lint-ai", _do_lint_vault)
             self.send_json({"ok": True, "job": job})
         elif path == "/api/actions/graph-bridges":
             prompt = (
@@ -2397,6 +2718,16 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.handle_github_rename(data)
         elif path == "/api/mail/mark-read":
             self.handle_mail_mark_read(data)
+        elif path == "/api/whatsapp/start":
+            self.handle_whatsapp_start()
+        elif path == "/api/whatsapp/groups":
+            self.handle_whatsapp_groups(data)
+        elif path == "/api/whatsapp/sync":
+            self.handle_whatsapp_sync()
+        elif path == "/api/whatsapp/catalog-ai":
+            self.handle_whatsapp_catalog_ai()
+        elif path == "/api/whatsapp/webhook":
+            self.handle_whatsapp_webhook(data)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -2776,6 +3107,67 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.send_json({"error": str(exc)}, 400)
 
+    def handle_whatsapp_start(self) -> None:
+        try:
+            mod = load_whatsapp_module(VAULT_ROOT)
+            cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+            mod.init_or_start_session(cfg)
+            self.send_json(build_whatsapp_status_payload(VAULT_ROOT))
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 500)
+
+    def handle_whatsapp_groups(self, data: dict[str, Any]) -> None:
+        raw_groups = data.get("groups") or []
+        if not isinstance(raw_groups, list):
+            self.send_json({"error": "Formato gruppi non valido"}, 400)
+            return
+        try:
+            mod = load_whatsapp_module(VAULT_ROOT)
+            cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+            cleaned = [
+                {"id": str(g["id"]).strip(), "name": str(g.get("name") or g["id"]).strip()}
+                for g in raw_groups
+                if isinstance(g, dict) and g.get("id")
+            ]
+            cfg["monitored_groups"] = cleaned
+            mod.save_config(VAULT_ROOT, cfg)
+            self.send_json({"ok": True, "monitored_groups": cleaned, "status": build_whatsapp_status_payload(VAULT_ROOT)})
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 400)
+
+    def handle_whatsapp_sync(self) -> None:
+        try:
+            mod = load_whatsapp_module(VAULT_ROOT)
+            cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+            res = mod.sync_monitored_groups(VAULT_ROOT, cfg, limit=100)
+            res["status"] = build_whatsapp_status_payload(VAULT_ROOT)
+            self.send_json(res)
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 500)
+
+    def handle_whatsapp_catalog_ai(self) -> None:
+        prompt = (
+            "Analizza i messaggi recenti importati dai gruppi WhatsApp in `03 - Risorse/WhatsApp/` "
+            "seguendo `.agents/skills/sync-whatsapp/SKILL.md`: estrai scadenze, date di lezione, link utili, "
+            "PDF allegati o spunti importanti per i corsi in `03 - Risorse/Fonti/` o i progetti in `01 - Progetti/`, "
+            "aggiorna le note pertinenti senza esporre numeri privati su GitHub, "
+            "registra un breve riepilogo in `99 - Sistema/Log Conoscenza.md` e rispondi in italiano a wasdelo."
+        )
+        job = dispatch_agent_job(prompt, "Cataloga WhatsApp AI", "whatsapp-ai")
+        self.send_json({"ok": True, "job": job})
+
+    def handle_whatsapp_webhook(self, data: Any) -> None:
+        if not isinstance(data, dict):
+            self.send_json({"ok": True, "ignored": True})
+            return
+        try:
+            mod = load_whatsapp_module(VAULT_ROOT)
+            cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=False)
+            res = mod.ingest_webhook_event(VAULT_ROOT, cfg, data)
+            self.send_json(res)
+        except Exception as exc:
+            self.send_json({"ok": False, "error": str(exc)}, 200)
+
 
 def run_self_test() -> int:
     passed = 0
@@ -2949,7 +3341,31 @@ def run_self_test() -> int:
         assert link_again["already_linked"] is True
         passed += 1
 
-    print(f"wasdelo brain OS self-test: {passed}/12 PASS")
+        wa_dir = root / "03 - Risorse/WhatsApp"
+        wa_dir.mkdir(parents=True, exist_ok=True)
+        wa_note = wa_dir / "2026-12-15 - Gruppo Master.md"
+        wa_note.write_text(
+            '---\ntipo: whatsapp\ngruppo: "Gruppo Master"\ndata: "2026-12-15"\n'
+            'messaggi_salvati: 2\ntags:\n  - fonte/whatsapp\n---\n\n# 💬 Gruppo Master — 2026-12-15\n\nContenuto test.\n',
+            encoding="utf-8",
+        )
+        wa_idx = scan_vault(root)
+        assert any(n["category"] == "whatsapp" and n["path"].endswith("Gruppo Master.md") for n in wa_idx["notes"])
+        wa_graph = build_graph_payload(root)
+        wa_gnode = next(n for n in wa_graph["nodes"] if n["path"].endswith("Gruppo Master.md"))
+        assert wa_gnode["is_noise"] is True
+        passed += 1
+
+        native_job = run_native_job("Test Native", "lint-ai", lambda: {"ok": True, "reply": "ok-native"})
+        for _ in range(25):
+            if JOBS.get(native_job["id"], {}).get("status") != "running":
+                break
+            time.sleep(0.05)
+        assert JOBS[native_job["id"]]["status"] == "done"
+        assert JOBS[native_job["id"]]["reply"] == "ok-native"
+        passed += 1
+
+    print(f"wasdelo brain OS self-test: {passed}/14 PASS")
     return 0
 
 

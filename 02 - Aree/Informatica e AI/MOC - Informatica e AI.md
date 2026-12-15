@@ -26,6 +26,8 @@ tags:
 ## 📚 Fonti Principali (Libri, Paper, Corsi)
 - [[Ricerca - Second Brain e LLM Wiki (2026)]] (sintesi 2026 su *AI Second Brain*, *LLM Wiki*, Obsidian Bases/Connectors e anti-pattern PKM)
 - [[Corso - Diritto dell'Informazione e della Comunicazione Digitale]] (DSA, AI Act, diritto d'autore e IA generativa — IED, Avv. Enrico Salvini)
+  - [[Lezione 1 - Diritto dell'Informazione e della Comunicazione]]
+  - [[Lezione 2 - Diritto dell'Informazione, Servizi Media e Protezione Dati]]
   - [[Appunti a mano - Diritto dell'Informazione - Fondamenti Costituzionali e Comunicazione]]
   - [[Appunti a mano - Diritto dell'Informazione - Stampa Bilanciamento Diffamazione e Oblio]]
 

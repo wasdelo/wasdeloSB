@@ -1347,6 +1347,41 @@ kbd {
   gap: 8px;
 }
 
+.mc-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+.mc-status-badge.configured {
+  border-color: rgba(34, 197, 94, 0.4);
+  color: var(--green);
+}
+
+.mc-security-note {
+  margin: 2px 0 4px;
+  font-size: 12px;
+}
+
+.mc-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.mc-actions-right {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 /* Toasts */
 .toast-container {
   position: fixed;
@@ -2600,5 +2635,133 @@ kbd {
   }
   .mail-list-pane {
     max-height: 320px;
+  }
+}
+
+/* WhatsApp WAHA View */
+.wa-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.wa-conn-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.wa-qr-wrap {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.wa-qr-wrap img {
+  width: 220px;
+  height: 220px;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 8px;
+  object-fit: contain;
+}
+
+.wa-monitored-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.wa-groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.wa-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.wa-group-row:hover {
+  border-color: var(--accent);
+}
+
+.wa-group-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.wa-group-left span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wa-groups-foot {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wa-notes-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.wa-note-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.wa-note-card:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.wa-note-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+@media (max-width: 1020px) {
+  .wa-grid {
+    grid-template-columns: 1fr;
   }
 }

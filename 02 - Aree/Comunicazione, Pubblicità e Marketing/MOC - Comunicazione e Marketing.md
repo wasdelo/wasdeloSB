@@ -62,10 +62,12 @@ tags:
   - [[Trans Europe Halles - Managing Independent Cultural Centres]]
 - [[Corso - Diritto dell'Informazione e della Comunicazione Digitale]] (IED — Avv. Enrico Salvini)
   - [[Lezione 1 - Diritto dell'Informazione e della Comunicazione]]
+  - [[Lezione 2 - Diritto dell'Informazione, Servizi Media e Protezione Dati]]
   - [[Appunti a mano - Diritto dell'Informazione - Fondamenti Costituzionali e Comunicazione]]
   - [[Appunti a mano - Diritto dell'Informazione - Stampa Bilanciamento Diffamazione e Oblio]]
 - [[Corso - Metodologia Progettuale della Comunicazione Visiva]] (IED — Chiara Di Loreto)
   - [[Lezione 1 - Introduzione alla Brand Strategy e Brand Communication]]
+  - [[Lezione 2 - Fondamenti di Brand Positioning]]
   - [[Appunti a mano - Metodologia Progettuale - Introduzione alla Brand Communication]]
   - [[Appunti a mano - Metodologia Progettuale - Co-creazione Brand Activism e Strategia]]
 - [[Corso - Elementi di Storia della Comunicazione Sociale]] (IED — Andrea Natella & Laura Bastianetto)

@@ -28,3 +28,7 @@ __pycache__/
 # Private IED mailbox imports (local only — never pushed to public GitHub)
 03 - Risorse/Mail IED/
 99 - Sistema/Sync Mail IED.md
+
+# Private WhatsApp group imports (local only — never pushed to public GitHub)
+03 - Risorse/WhatsApp/
+99 - Sistema/Sync WhatsApp.md

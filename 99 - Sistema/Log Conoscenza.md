@@ -64,3 +64,15 @@ Registro cronologico append-only delle principali operazioni di ingest, distilla
 ## [2026-12-12] ingest | +3 Libri consigliati (Corso Tartaglia)
 - Copiati da `Libri consigliati Tartaglia` in `99 - Sistema/Allegati/Fondamenti di Marketing Culturale/`: `FlexibleVisualSystem-MartinLorenz.pdf`, `l'alta leggibilità non esiste.pdf` e `timeo introduzione alla realtà promo.pdf` (originale lasciato intatto sulla Scrivania).
 - Create le schede [[Lorenz - Flexible Visual Systems]], [[Perondi - L'alta leggibilità (non) esiste]] e [[Camurri - Introduzione alla realtà]], collegate a [[Corso - Fondamenti di Marketing Culturale]] e alle due MOC.
+
+## [2026-12-13] backup | Sync GitHub (Backup Second Brain — 2026-12-13 12:49)
+- Caricata versione corrente su branch `main` da `wasdelo brain OS`.
+
+
+## [2026-12-15] system+whatsapp | Collegamento WAHA Docker & Sezione `WhatsApp` in `wasdelo brain OS`
+- Configurato ponte in sola lettura tra il container Docker locale `waha` (`http://127.0.0.1:3000`, engine `NOWEB`), la skill `/sync-whatsapp` e [[wasdelo brain OS]].
+- Aggiunta la sezione **WhatsApp** nella barra laterale con QR code integrato per il login, selezione dei gruppi monitorati, webhook live su `/api/whatsapp/webhook`, filtro rumore, deduplicazione Message ID / SHA-256 e pulsante **Cataloga con AI**; esclusi dati privati (`03 - Risorse/WhatsApp/` e `99 - Sistema/Sync WhatsApp.md`) dal repository pubblico tramite `.gitignore`.
+
+## [2026-12-15] sync-moodle+system | Sync Moodle (+4 materiali) & Funzionamento Standalone `wasdelo brain OS`
+- Completato `/sync-moodle` sui 4 corsi IED: importate e sintetizzate [[Lezione 2 - Diritto dell'Informazione, Servizi Media e Protezione Dati]] (`Diritto_dell_Informazione_e_della_Comunicazione_Lezione_2_15.12.2026.pptx` + `19681_07_2019.pdf`) e [[Lezione 2 - Fondamenti di Brand Positioning]] (`2. FondamentI di Brand Positioning 1 copia.pdf` + `fondamenti di Brand Positioning link.pptx`); saltato 1 duplicato rinominato (`f37e0ef85fa5`).
+- Risolto il bug dei job OS/App (`agent_env.json` gestito dagli hook) e resi nativi **Sync Moodle** (`.agents/skills/sync-moodle/scripts/sync_moodle_ied.py` con credenziali nel Portachiavi macOS via UI), **Sync Mail IED** e **Lint Vault** anche fuori da Antigravity.

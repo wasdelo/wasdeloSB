@@ -27,6 +27,7 @@ tags:
 
 ## 🗂️ Slide e Lezioni
 - [[Lezione 1 - Introduzione alla Brand Strategy e Brand Communication]] (`[[1. MASTERIntoduzione alla Brand Strategy 1.pdf]]` + `[[introduzione alla brand communication_link.pptx]]`)
+- [[Lezione 2 - Fondamenti di Brand Positioning]] (`[[2. FondamentI di Brand Positioning 1 copia.pdf]]` + `[[fondamenti di Brand Positioning link.pptx]]`)
 
 ## 🧩 Esempi, Formule o Casi Pratici
 - Analisi di campagne e casi visivi: Nike (*Find Your Greatness*, *Believe in something*), Apple (*Think Different*), Pepsi (*Live for Now*), Diesel, Dove, Tesla, Coca-Cola, Technogym, Patek Philippe, rhode/e.l.f.

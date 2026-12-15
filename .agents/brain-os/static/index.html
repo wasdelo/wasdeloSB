@@ -47,6 +47,10 @@
           <span id="topMoodleBadge" class="pill-mini">—</span>
         </button>
 
+        <button id="topMoodleCredsBtn" class="icon-btn" type="button" title="Credenziali LEARN IED" aria-label="Credenziali LEARN IED">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+        </button>
+
         <button id="themeToggleBtn" class="icon-btn" type="button" title="Cambia tema Chiaro/Scuro" aria-label="Cambia tema">
           <svg id="themeIconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
           <svg id="themeIconMoon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -77,6 +81,11 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/></svg>
             <span>Mail</span>
             <span class="nav-count" id="cnt-mail">0</span>
+          </button>
+          <button class="nav-item" data-view="whatsapp" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+            <span>WhatsApp</span>
+            <span class="nav-count" id="cnt-whatsapp">0</span>
           </button>
           <button class="nav-item" data-view="atomic" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(35 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-35 12 12)"/></svg>
@@ -540,6 +549,66 @@
             <div id="mailReaderPane" class="panel mail-reader-pane"></div>
           </div>
         </section>
+
+        <!-- WHATSAPP WAHA READER VIEW -->
+        <section id="view-whatsapp" class="view">
+          <div class="list-header">
+            <div>
+              <h2>WhatsApp · Ponte WAHA Docker</h2>
+              <p class="panel-sub" id="waMetaSub">Stato WAHA: verifica in corso…</p>
+            </div>
+            <div class="mail-header-actions">
+              <button id="waStartBtn" class="btn btn-secondary" type="button">Avvia / Ricarica QR</button>
+              <button id="waSyncBtn" class="btn btn-primary" type="button">Sincronizza ora</button>
+              <button id="waCatalogBtn" class="btn btn-secondary" type="button">Cataloga con AI</button>
+            </div>
+          </div>
+
+          <div class="wa-grid">
+            <div class="panel wa-conn-panel">
+              <div class="panel-head">
+                <div>
+                  <h3>Connessione &amp; QR Code</h3>
+                  <p class="panel-sub">Inquadra il QR da WhatsApp sul telefono → Dispositivi collegati.</p>
+                </div>
+                <span class="pill-mini" id="waStatusPill">—</span>
+              </div>
+              <div id="waConnBody" class="wa-conn-body">
+                <div class="panel-sub">Caricamento stato WAHA…</div>
+              </div>
+              <div id="waQrWrap" class="wa-qr-wrap hidden">
+                <img id="waQrImg" alt="QR Code WhatsApp WAHA">
+                <p class="panel-sub">Aggiornamento automatico stato ogni 4 secondi durante il login…</p>
+              </div>
+            </div>
+
+            <div class="panel wa-groups-panel">
+              <div class="panel-head">
+                <div>
+                  <h3>Gruppi Monitorati</h3>
+                  <p class="panel-sub">Scegli i gruppi da leggere in sola lettura e archiviare nel Second Brain.</p>
+                </div>
+                <button id="waLoadGroupsBtn" class="btn btn-secondary btn-sm" type="button">Carica gruppi WhatsApp</button>
+              </div>
+              <div id="waMonitoredSummary" class="wa-monitored-summary"></div>
+              <div id="waGroupsList" class="wa-groups-list"></div>
+              <div class="wa-groups-foot">
+                <button id="waSaveGroupsBtn" class="btn btn-primary btn-sm hidden" type="button">Salva gruppi selezionati</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel wa-notes-panel">
+            <div class="panel-head">
+              <div>
+                <h3>Archivio Messaggi WhatsApp</h3>
+                <p class="panel-sub">Note giornaliere generate automaticamente in 03 - Risorse/WhatsApp/ (escluse da GitHub pubblico).</p>
+              </div>
+              <span class="pill-mini" id="waNotesCount">0</span>
+            </div>
+            <div id="waNotesList" class="wa-notes-list"></div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -597,6 +666,32 @@
         <div class="modal-actions">
           <button id="qnCancelBtn" class="btn btn-secondary" type="button">Annulla</button>
           <button class="btn btn-primary" type="submit">Salva nel Vault</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- LEARN IED Credentials Modal -->
+  <div id="moodleCredsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Credenziali LEARN IED">
+    <div class="modal-card note-modal-card">
+      <div class="modal-head">
+        <h3>Credenziali LEARN IED (Moodle)</h3>
+        <button id="mcCloseBtn" class="icon-btn" type="button" aria-label="Chiudi">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="mcStatusBadge" class="mc-status-badge">Stato: verifica…</div>
+      <form id="moodleCredsForm" class="qn-form">
+        <input id="mcUsernameInput" class="input-compact" type="text" autocomplete="username" placeholder="Username LEARN IED" required>
+        <input id="mcPasswordInput" class="input-compact" type="password" autocomplete="current-password" placeholder="Password LEARN IED" required>
+        <p class="panel-sub mc-security-note">Salvata solo nel Portachiavi locale di macOS, mai nel vault né su GitHub.</p>
+        <div class="modal-actions mc-actions">
+          <button id="mcDeleteBtn" class="btn btn-secondary hidden" type="button">Rimuovi credenziali</button>
+          <div class="mc-actions-right">
+            <button id="mcCancelBtn" class="btn btn-secondary" type="button">Chiudi</button>
+            <button id="mcSaveOnlyBtn" class="btn btn-secondary" type="button">Salva</button>
+            <button id="mcSaveSyncBtn" class="btn btn-primary" type="submit">Salva e sincronizza</button>
+          </div>
         </div>
       </form>
     </div>

@@ -66,6 +66,12 @@ const state = {
     query: "",
     syncing: false,
   },
+  whatsapp: {
+    status: null,
+    availableGroups: [],
+    pollTimer: null,
+    busy: false,
+  },
   rec: {
     mediaRecorder: null,
     stream: null,
@@ -127,6 +133,13 @@ async function apiPost(url, payload) {
   return data;
 }
 
+async function apiDelete(url) {
+  const res = await fetch(url, { method: "DELETE" });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
 /* Theme */
 function initTheme() {
   const saved = localStorage.getItem("wbo-theme") || "dark";
@@ -161,6 +174,7 @@ function renderOverview(data) {
   const c = data.counts || {};
   $("#cnt-courses").textContent = c.courses ?? 0;
   if ($("#cnt-mail")) $("#cnt-mail").textContent = c.mail ?? 0;
+  if ($("#cnt-whatsapp")) $("#cnt-whatsapp").textContent = c.whatsapp ?? 0;
   $("#cnt-atomic").textContent = c.atomic ?? 0;
   $("#cnt-projects").textContent = c.projects ?? 0;
   $("#cnt-pdfs").textContent = c.pdfs ?? 0;
@@ -321,7 +335,18 @@ function manageJobPolling(jobs) {
           if (state.currentView === "mail") {
             loadMailView();
           }
-          toast("Operazione AI completata nel Second Brain.", "success");
+          const latest = (res.jobs || [])[0];
+          if (latest && latest.status === "error") {
+            toast(
+              "Operazione AI fallita: " + (latest.error || latest.label),
+              "error"
+            );
+            if (latest.needs_credentials) {
+              openMoodleCredsModal(true);
+            }
+          } else {
+            toast("Operazione AI completata nel Second Brain.", "success");
+          }
         }
       } catch {
         // retry next tick
@@ -336,17 +361,19 @@ function manageJobPolling(jobs) {
 /* Views Switching */
 function switchView(view) {
   state.currentView = view;
+  if (view !== "whatsapp") stopWhatsappPolling();
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === view);
   });
   $("#sidebar").classList.remove("open");
 
   $("#view-dashboard").classList.toggle("active", view === "dashboard");
-  $("#view-list").classList.toggle("active", !["dashboard", "review", "graph", "github", "mail"].includes(view));
+  $("#view-list").classList.toggle("active", !["dashboard", "review", "graph", "github", "mail", "whatsapp"].includes(view));
   $("#view-review").classList.toggle("active", view === "review");
   $("#view-graph").classList.toggle("active", view === "graph");
   $("#view-github")?.classList.toggle("active", view === "github");
   $("#view-mail")?.classList.toggle("active", view === "mail");
+  $("#view-whatsapp")?.classList.toggle("active", view === "whatsapp");
 
   if (view === "dashboard") return;
   if (view === "review") {
@@ -363,6 +390,10 @@ function switchView(view) {
   }
   if (view === "mail") {
     loadMailView();
+    return;
+  }
+  if (view === "whatsapp") {
+    loadWhatsappView();
     return;
   }
 
@@ -917,11 +948,68 @@ function drawWaveform() {
   tick();
 }
 
-/* Moodle Sync, Quick Note, Chat, Search */
+/* Moodle Sync, Credentials, Quick Note, Chat, Search */
+function closeMoodleCredsModal() {
+  $("#moodleCredsModal")?.classList.add("hidden");
+  if ($("#mcPasswordInput")) $("#mcPasswordInput").value = "";
+}
+
+async function openMoodleCredsModal(fromSync = false) {
+  const modal = $("#moodleCredsModal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  if ($("#mcPasswordInput")) $("#mcPasswordInput").value = "";
+  const badge = $("#mcStatusBadge");
+  const delBtn = $("#mcDeleteBtn");
+  try {
+    const status = await apiGet("/api/moodle/credentials");
+    if (status.configured) {
+      badge.textContent = `Configurate per ${status.username}`;
+      badge.classList.add("configured");
+      $("#mcUsernameInput").value = status.username || "";
+      delBtn?.classList.remove("hidden");
+    } else {
+      badge.textContent = fromSync
+        ? "Credenziali richieste per avviare Sync Moodle"
+        : "Non configurate";
+      badge.classList.remove("configured");
+      delBtn?.classList.add("hidden");
+    }
+  } catch (err) {
+    badge.textContent = `Errore lettura stato: ${err.message}`;
+    badge.classList.remove("configured");
+  }
+  if ($("#mcUsernameInput").value.trim()) {
+    $("#mcPasswordInput").focus();
+  } else {
+    $("#mcUsernameInput").focus();
+  }
+}
+
+async function saveMoodleCredentialsAndMaybeSync(alsoSync) {
+  const username = ($("#mcUsernameInput").value || "").trim();
+  const password = $("#mcPasswordInput").value || "";
+  if (!username || !password) {
+    toast("Inserisci sia username che password LEARN IED.", "error");
+    return;
+  }
+  await apiPost("/api/moodle/credentials", { username, password });
+  closeMoodleCredsModal();
+  toast("Credenziali LEARN IED salvate nel Portachiavi macOS.", "success");
+  if (alsoSync) {
+    await triggerMoodleSync();
+  }
+}
+
 async function triggerMoodleSync() {
   try {
-    await apiPost("/api/actions/moodle-sync", {});
-    toast("Sync Moodle IED avviato in Antigravity!", "success");
+    const res = await apiPost("/api/actions/moodle-sync", {});
+    if (res && res.needs_credentials) {
+      toast(res.error || "Inserisci le credenziali LEARN IED.", "info");
+      await openMoodleCredsModal(true);
+      return;
+    }
+    toast("Sync Moodle IED avviato!", "success");
     refreshOverview();
   } catch (err) {
     toast(`Errore avvio Sync Moodle: ${err.message}`, "error");
@@ -931,7 +1019,7 @@ async function triggerMoodleSync() {
 async function triggerMailSync() {
   try {
     await apiPost("/api/actions/mail-sync", {});
-    toast("Sync Mail IED avviato in Antigravity!", "success");
+    toast("Sync Mail IED avviato!", "success");
     refreshOverview();
   } catch (err) {
     toast(`Errore avvio Sync Mail IED: ${err.message}`, "error");
@@ -950,8 +1038,38 @@ async function triggerChatPreset(preset, prompt = "") {
 
 function initModalsAndActions() {
   $("#topMoodleBtn").addEventListener("click", triggerMoodleSync);
+  $("#topMoodleCredsBtn")?.addEventListener("click", () => openMoodleCredsModal(false));
   $("#qaMoodleBtn").addEventListener("click", triggerMoodleSync);
   $("#qaMailSyncBtn")?.addEventListener("click", triggerMailSync);
+  $("#mcCloseBtn")?.addEventListener("click", closeMoodleCredsModal);
+  $("#mcCancelBtn")?.addEventListener("click", closeMoodleCredsModal);
+  $("#moodleCredsModal")?.addEventListener("click", (e) => {
+    if (e.target.id === "moodleCredsModal") closeMoodleCredsModal();
+  });
+  $("#mcSaveOnlyBtn")?.addEventListener("click", async () => {
+    try {
+      await saveMoodleCredentialsAndMaybeSync(false);
+    } catch (err) {
+      toast(`Errore salvataggio credenziali: ${err.message}`, "error");
+    }
+  });
+  $("#moodleCredsForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await saveMoodleCredentialsAndMaybeSync(true);
+    } catch (err) {
+      toast(`Errore salvataggio credenziali: ${err.message}`, "error");
+    }
+  });
+  $("#mcDeleteBtn")?.addEventListener("click", async () => {
+    try {
+      await apiDelete("/api/moodle/credentials");
+      toast("Credenziali LEARN IED rimosse dal Portachiavi.", "success");
+      await openMoodleCredsModal(false);
+    } catch (err) {
+      toast(`Errore rimozione credenziali: ${err.message}`, "error");
+    }
+  });
   $("#openObsidianBtn").addEventListener("click", () => apiPost("/api/actions/open-obsidian", {}));
   $("#refreshAllBtn").addEventListener("click", refreshOverview);
 
@@ -1077,6 +1195,7 @@ function initModalsAndActions() {
     } else if (e.key === "Escape") {
       closeSearch();
       closeQn();
+      closeMoodleCredsModal();
       closeDrawer();
     }
   });
@@ -1187,6 +1306,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initReviewAndGraphControls();
   initGithubControls();
   initMailControls();
+  initWhatsappControls();
   refreshOverview();
 
   setInterval(() => {
@@ -1232,7 +1352,7 @@ async function openLintDrawer() {
     `;
     $("#drawerRunAiLintBtn")?.addEventListener("click", async () => {
       await apiPost("/api/actions/lint", {});
-      toast("Audit /lint-vault avviato in Antigravity!", "success");
+      toast("Audit Lint Vault avviato!", "success");
       closeDrawer();
       switchView("dashboard");
       refreshOverview();
@@ -1433,7 +1553,7 @@ function getVisibleGraph() {
   const g = state.graph;
   const byId = new Map(g.nodes.map((n) => [n.id, n]));
   const noiseAllowed = (n) => {
-    if (n.category === "mail" && !g.showMail) return false;
+    if ((n.category === "mail" || n.category === "whatsapp") && !g.showMail) return false;
     if (n.category === "system" && !g.showSystem) return false;
     return true;
   };
@@ -3080,6 +3200,239 @@ function initMailControls() {
     const finder = e.target.closest("[data-mail-finder]");
     if (finder) {
       apiPost("/api/actions/reveal-finder", { path: finder.dataset.mailFinder });
+    }
+  });
+}
+
+/* WhatsApp WAHA Controller */
+function stopWhatsappPolling() {
+  if (state.whatsapp.pollTimer) {
+    clearInterval(state.whatsapp.pollTimer);
+    state.whatsapp.pollTimer = null;
+  }
+}
+
+function manageWhatsappPolling(status) {
+  const needsPoll =
+    state.currentView === "whatsapp" &&
+    status?.waha_reachable &&
+    ["SCAN_QR_CODE", "STARTING"].includes(status?.session_status);
+  if (needsPoll && !state.whatsapp.pollTimer) {
+    state.whatsapp.pollTimer = setInterval(() => {
+      if (state.currentView !== "whatsapp") {
+        stopWhatsappPolling();
+        return;
+      }
+      loadWhatsappView(true);
+    }, 4000);
+  } else if (!needsPoll) {
+    stopWhatsappPolling();
+  }
+}
+
+async function loadWhatsappView(silent = false) {
+  try {
+    const data = await apiGet("/api/whatsapp/status");
+    state.whatsapp.status = data;
+    renderWhatsappView(data);
+    manageWhatsappPolling(data);
+  } catch (err) {
+    if (!silent) toast(`Errore stato WhatsApp: ${err.message}`, "error");
+  }
+}
+
+function renderWhatsappView(data) {
+  const st = data.session_status || "OFFLINE";
+  const sub = $("#waMetaSub");
+  if (sub) {
+    const syncPart = data.last_sync ? ` · Ultimo sync: ${data.last_sync}` : "";
+    sub.textContent = `WAHA ${data.waha_reachable ? "raggiungibile" : "non raggiungibile"} · Stato: ${st} · ${data.total_imported || 0} msg importati${syncPart}`;
+  }
+
+  const pill = $("#waStatusPill");
+  if (pill) {
+    pill.textContent = st;
+    pill.style.color =
+      st === "WORKING"
+        ? "var(--green)"
+        : st === "SCAN_QR_CODE" || st === "STARTING"
+        ? "var(--amber)"
+        : "var(--rose)";
+  }
+
+  const connBody = $("#waConnBody");
+  if (connBody) {
+    if (!data.waha_reachable) {
+      connBody.innerHTML = `<div class="panel-sub">Container Docker WAHA non raggiungibile su <code>127.0.0.1:3000</code>. Avvia Docker Desktop e il container <code>waha</code>.</div>`;
+    } else if (st === "WORKING") {
+      const meName = data.me?.pushName || data.me?.id || "Account collegato";
+      connBody.innerHTML = `<div>Connesso in sola lettura come <strong>${escHtml(meName)}</strong>. I nuovi messaggi dei gruppi monitorati vengono acquisiti automaticamente e filtrati.</div>`;
+    } else if (st === "SCAN_QR_CODE") {
+      connBody.innerHTML = `<div>Sessione pronta per il login: inquadra il QR qui sotto con <strong>WhatsApp → Dispositivi collegati</strong>.</div>`;
+    } else if (st === "STARTING") {
+      connBody.innerHTML = `<div>Avvio motore NOWEB in corso… il QR code apparirà tra pochi secondi.</div>`;
+    } else {
+      connBody.innerHTML = `<div>Sessione non attiva (<code>${escHtml(st)}</code>). Premi <strong>Avvia / Ricarica QR</strong> per generare il codice QR.</div>`;
+    }
+  }
+
+  const qrWrap = $("#waQrWrap");
+  const qrImg = $("#waQrImg");
+  if (qrWrap && qrImg) {
+    if (data.waha_reachable && st === "SCAN_QR_CODE") {
+      qrWrap.classList.remove("hidden");
+      qrImg.src = `/api/whatsapp/qr?t=${Date.now()}`;
+    } else {
+      qrWrap.classList.add("hidden");
+    }
+  }
+
+  const syncBtn = $("#waSyncBtn");
+  if (syncBtn) syncBtn.disabled = !data.waha_reachable || st !== "WORKING" || state.whatsapp.busy;
+  const loadGrpBtn = $("#waLoadGroupsBtn");
+  if (loadGrpBtn) loadGrpBtn.disabled = !data.waha_reachable || st !== "WORKING";
+  const catBtn = $("#waCatalogBtn");
+  if (catBtn) catBtn.disabled = !(data.notes && data.notes.length);
+
+  const monitored = data.monitored_groups || [];
+  const monWrap = $("#waMonitoredSummary");
+  if (monWrap) {
+    monWrap.innerHTML = monitored.length
+      ? monitored
+          .map((g) => `<span class="pill-mini">${escHtml(g.name || g.id)}</span>`)
+          .join("")
+      : `<span class="panel-sub">Nessun gruppo ancora selezionato.</span>`;
+  }
+
+  renderWhatsappGroupsList();
+
+  const notes = data.notes || [];
+  if ($("#waNotesCount")) $("#waNotesCount").textContent = notes.length;
+  const notesWrap = $("#waNotesList");
+  if (notesWrap) {
+    if (!notes.length) {
+      notesWrap.innerHTML = `<div class="panel-sub">Nessuna nota WhatsApp ancora salvata. Completa il login QR, scegli un gruppo e premi <strong>Sincronizza ora</strong>.</div>`;
+    } else {
+      notesWrap.innerHTML = notes
+        .map(
+          (n) => `
+          <button class="wa-note-card" data-open-note="${escHtml(n.path)}" type="button">
+            <div class="wa-note-top">
+              <span>${escHtml(n.data || n.mtime_str)}</span>
+              <span class="pill-mini">${n.messaggi_salvati || 0} msg</span>
+            </div>
+            <strong>${escHtml(n.title)}</strong>
+            <div class="panel-sub">${escHtml(n.excerpt || "")}</div>
+          </button>
+        `
+        )
+        .join("");
+    }
+  }
+}
+
+function renderWhatsappGroupsList() {
+  const listEl = $("#waGroupsList");
+  const saveBtn = $("#waSaveGroupsBtn");
+  if (!listEl || !saveBtn) return;
+  const groups = state.whatsapp.availableGroups || [];
+  if (!groups.length) {
+    listEl.innerHTML = "";
+    saveBtn.classList.add("hidden");
+    return;
+  }
+  const monIds = new Set((state.whatsapp.status?.monitored_groups || []).map((g) => g.id));
+  listEl.innerHTML = groups
+    .map((g) => {
+      const checked = monIds.has(g.id) || g.monitored ? "checked" : "";
+      const cnt = g.participants_count ? `${g.participants_count} part.` : "Gruppo";
+      return `
+        <label class="wa-group-row">
+          <span class="wa-group-left">
+            <input type="checkbox" data-wa-gid="${escHtml(g.id)}" data-wa-gname="${escHtml(g.name)}" ${checked}>
+            <span>${escHtml(g.name)}</span>
+          </span>
+          <span class="pill-mini">${escHtml(cnt)}</span>
+        </label>
+      `;
+    })
+    .join("");
+  saveBtn.classList.remove("hidden");
+}
+
+function initWhatsappControls() {
+  $("#waStartBtn")?.addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/whatsapp/start", {});
+      state.whatsapp.status = res;
+      renderWhatsappView(res);
+      manageWhatsappPolling(res);
+      toast("Sessione WAHA avviata / aggiornata.", "success");
+    } catch (err) {
+      toast(`Errore avvio WAHA: ${err.message}`, "error");
+    }
+  });
+
+  $("#waLoadGroupsBtn")?.addEventListener("click", async () => {
+    try {
+      const res = await apiGet("/api/whatsapp/groups");
+      state.whatsapp.availableGroups = res.groups || [];
+      renderWhatsappGroupsList();
+      if (!state.whatsapp.availableGroups.length) {
+        toast("Nessun gruppo trovato su questa sessione.", "info");
+      }
+    } catch (err) {
+      toast(`Errore caricamento gruppi: ${err.message}`, "error");
+    }
+  });
+
+  $("#waSaveGroupsBtn")?.addEventListener("click", async () => {
+    const boxes = [...document.querySelectorAll("#waGroupsList input[type='checkbox']:checked")];
+    const selected = boxes.map((b) => ({
+      id: b.dataset.waGid,
+      name: b.dataset.waGname || b.dataset.waGid,
+    }));
+    try {
+      const res = await apiPost("/api/whatsapp/groups", { groups: selected });
+      if (res.status) {
+        state.whatsapp.status = res.status;
+        renderWhatsappView(res.status);
+      }
+      toast(`Salvati ${selected.length} gruppi monitorati.`, "success");
+    } catch (err) {
+      toast(`Errore salvataggio gruppi: ${err.message}`, "error");
+    }
+  });
+
+  $("#waSyncBtn")?.addEventListener("click", async () => {
+    if (state.whatsapp.busy) return;
+    state.whatsapp.busy = true;
+    renderWhatsappView(state.whatsapp.status || {});
+    try {
+      const res = await apiPost("/api/whatsapp/sync", {});
+      if (res.status) {
+        state.whatsapp.status = res.status;
+        renderWhatsappView(res.status);
+      }
+      const imp = (res.new_imported || []).length;
+      const ign = (res.new_skipped || []).length;
+      toast(`Sync WhatsApp completato: +${imp} importati, ${ign} filtrati.`, "success");
+      refreshOverview();
+    } catch (err) {
+      toast(`Errore sync WhatsApp: ${err.message}`, "error");
+    } finally {
+      state.whatsapp.busy = false;
+      if (state.whatsapp.status) renderWhatsappView(state.whatsapp.status);
+    }
+  });
+
+  $("#waCatalogBtn")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/whatsapp/catalog-ai", {});
+      toast("Analisi e catalogazione AI avviate (vedi feed AI in Dashboard).", "success");
+      refreshOverview();
+    } catch (err) {
+      toast(`Errore Cataloga WhatsApp AI: ${err.message}`, "error");
     }
   });
 }

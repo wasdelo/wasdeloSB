@@ -19,7 +19,7 @@ tags:
 - Sviluppare le conoscenze giuridiche necessarie per operare consapevolmente nel settore della comunicazione, riconoscendo implicazioni legali, rischi e responsabilità legati a produzione e diffusione di contenuti creativi, pubblicitari e digitali.
 - **Struttura del corso (24 ore / 4 CFU — lingua italiana):** lezioni teoriche accompagnate dall'analisi di casi concreti tratti da pubblicità, audiovisivo e comunicazione digitale.
 - **Esame finale:** prova scritta e orale.
-- **Programma allegato:** [[02_DIRITTO DELL_INFORMAZIONE E DELLA COM. DIGITALE_Salvini.pdf]]
+- **Programma allegato:** [[02_DIRITTO DELL_INFORMAZIONE E DELLA COM. DIGITALE_Salvini.pdf]] *(su Moodle rinominato in `DIRITTO DELL_INFORMAZIONE E DELLA COM. DIGITALE_Salvini.pdf`, stesso hash `f37e0ef85fa5`)*
 
 ## 🧠 Concetti Principali (dal Programma)
 1. **Diritto dell'Informazione e della Comunicazione:** Artt. 15 e 21 Cost., libertà positive e negative, bilanciamento tra diritti della persona e libertà di manifestazione del pensiero.
@@ -31,6 +31,7 @@ tags:
 
 ## 🗂️ Slide e Lezioni
 - [[Lezione 1 - Diritto dell'Informazione e della Comunicazione]] (`[[Diritto dell’Informazione e della Comunicazione — Lezione 1.pptx]]`)
+- [[Lezione 2 - Diritto dell'Informazione, Servizi Media e Protezione Dati]] (`[[Diritto_dell_Informazione_e_della_Comunicazione_Lezione_2_15.12.2026.pptx]]` + sentenza [[19681_07_2019.pdf]])
 
 ## 📚 Testi di riferimento (facoltativi, dal Programma)
 - E. Albanesi, A. Valastro, R. Zaccaria, *Diritto dell'Informazione e della Comunicazione*, XIII ed., CEDAM *(oppure S. Sica, V. Zeno-Zencovich, VII ed., CEDAM)*.
