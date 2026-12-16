@@ -28,6 +28,7 @@ tags:
 ## 🧠 Concetti Principali (dal Programma)
 - **Ufficio stampa & PR:** cos'è una notizia e come rendere notiziabile un'informazione (gerarchia e news values); ruolo e strumenti dell'ufficio stampa (comunicati, note informative, cartelle stampa, dossier, Q&A, interviste, conferenze stampa); rapporto con giornalisti e redazioni; rassegna stampa e KPI; crisis communication.
 - **Comunicazione non convenzionale e spazio urbano:** storia della comunicazione sociale; guerrilla marketing, ambient communication, culture jamming; *la città come medium* (segni, immaginari, narrazioni dello spazio urbano); arte pubblica, attivismo creativo e interventi site-specific partecipativi.
+  - **Spunto didattico (11/12/2026):** il Prof. **Andrea Natella** — già parte del collettivo **Luther Blissett** — terrà il modulo sulle strategie di comunicazione *guerrilla* al termine del corso di [[Corso - Fondamenti di Marketing Culturale]]. Articolo di contesto condiviso in classe su *la Repubblica* (10/12/2026): [Intervista a Wu Ming 2 / Harry Kipper su Luther Blissett e fake news](https://www.repubblica.it/cultura/2026/12/10/news/wu_ming2_harry_kipper_fake_news_intervista-425785304/).
 - **Laboratorio progettuale:** osservazione e analisi di un contesto urbano reale, definizione del brief, ideazione del concept, valutazione di fattibilità, impatto e prototipazione.
 
 ## 🗂️ Slide e Lezioni
@@ -48,7 +49,7 @@ tags:
 - [[Appunti a mano - Storia della Comunicazione Sociale - Notizia e Comunicato Stampa]]
 
 ## 📄 Schemi e Sintesi
-- [[Schema Riassuntivo - Storia della Comunicazione Sociale (Bastianetto).pdf]] *(schema riassuntivo Lezioni 1–2: slide + appunti a mano, aggiornato al 09/12/2026)*
+- [[Schema Riassuntivo - Storia della Comunicazione Sociale (Bastianetto).pdf]] *(schema riassuntivo 1 lezioni + 1 appunti a mano + 3 Note Atomiche, aggiornato al 15/12/2026)*
 
 ## 🔗 Collegamenti
 - Area: [[MOC - Comunicazione e Marketing]]

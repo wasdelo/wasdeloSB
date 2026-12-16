@@ -272,6 +272,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/></svg>
               <span>Sync Mail IED</span>
             </button>
+            <button class="action-chip action-schemas" id="qaUpdateSchemasBtn" type="button" title="Rigenera gli Schemi Riassuntivi PDF da slide, appunti e note">
+              <svg class="sync-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg>
+              <span>Aggiorna Schemi PDF</span>
+            </button>
             <button class="action-chip" id="qaQuizBtn" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><circle cx="12" cy="12" r="10"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span>Quiz Active Recall</span>
@@ -288,8 +292,14 @@
 
           <!-- 4 Master Courses -->
           <div class="section-header">
-            <h3>Corsi del Master</h3>
-            <span class="section-meta" id="coursesMeta">4 corsi attivi</span>
+            <div class="section-header-left">
+              <h3>Corsi del Master</h3>
+              <span class="section-meta" id="coursesMeta">4 corsi attivi</span>
+            </div>
+            <button id="coursesUpdateAllSchemasBtn" class="btn btn-secondary btn-sm action-schemas" type="button" title="Rigenera gli Schemi PDF di tutti i corsi da slide, appunti e note atomiche">
+              <svg class="sync-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              <span>Aggiorna Schemi PDF</span>
+            </button>
           </div>
           <div id="dashboardCoursesGrid" class="courses-grid"></div>
 
@@ -330,6 +340,10 @@
               <p class="panel-sub" id="listSubtitle">Esplora e apri direttamente in anteprima o in Obsidian.</p>
             </div>
             <div class="list-tools">
+              <button id="listUpdateSchemasBtn" class="btn btn-primary btn-sm action-schemas hidden" type="button" title="Rigenera gli Schemi PDF dei corsi da slide, appunti e note">
+                <svg class="sync-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                <span>Aggiorna Schemi PDF</span>
+              </button>
               <input id="listFilterInput" class="input-compact" type="search" placeholder="Filtra per titolo, tag o contenuto…">
             </div>
           </div>
@@ -559,6 +573,8 @@
             </div>
             <div class="mail-header-actions">
               <button id="waStartBtn" class="btn btn-secondary" type="button">Avvia / Ricarica QR</button>
+              <button id="waImportExportBtn" class="btn btn-secondary" type="button" title="Importa la cronologia esportata da WhatsApp (.zip o .txt)">Importa Export (.zip/.txt)</button>
+              <input id="waExportFileInput" type="file" accept=".txt,.zip" hidden>
               <button id="waSyncBtn" class="btn btn-primary" type="button">Sincronizza ora</button>
               <button id="waCatalogBtn" class="btn btn-secondary" type="button">Cataloga con AI</button>
             </div>
@@ -580,6 +596,10 @@
                 <img id="waQrImg" alt="QR Code WhatsApp WAHA">
                 <p class="panel-sub">Aggiornamento automatico stato ogni 4 secondi durante il login…</p>
               </div>
+              <div class="wa-conn-foot">
+                <button id="waResyncHistoryBtn" class="btn btn-secondary btn-sm" type="button" title="Genera un nuovo QR con fullSync attivo se il bot è entrato nel gruppo dopo il primo login">Ricollega per Cronologia Completa (QR)</button>
+                <span class="panel-sub">Usa questo tasto (oppure <strong>Importa Export</strong>) se il gruppo mostra 0 messaggi storici dopo l'ingresso.</span>
+              </div>
             </div>
 
             <div class="panel wa-groups-panel">
@@ -593,6 +613,10 @@
               <div id="waMonitoredSummary" class="wa-monitored-summary"></div>
               <div id="waGroupsList" class="wa-groups-list"></div>
               <div class="wa-groups-foot">
+                <label class="toggle-inline">
+                  <input id="waAllMessagesToggle" type="checkbox" checked>
+                  <span>Salva tutti i messaggi (nessun filtro rumore)</span>
+                </label>
                 <button id="waSaveGroupsBtn" class="btn btn-primary btn-sm hidden" type="button">Salva gruppi selezionati</button>
               </div>
             </div>

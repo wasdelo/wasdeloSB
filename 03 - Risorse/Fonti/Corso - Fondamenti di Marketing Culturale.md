@@ -40,17 +40,28 @@ tags:
 - [[Bourdieu - The Forms of Capital]] (`bourdieu_forms_of_capital.pdf`)
 - [[Burroughs - The Limits of Control]] (`BURROUGHS_1978_The_Limits_of_Control.pdf`)
 - [[Calvino - Lezioni americane]] (`Italo_Calvino_Lezioni_americane_0.pdf`)
-- [[Camurri - Introduzione alla realtà]] (`timeo introduzione alla realtà promo.pdf`)
+- [[Camurri - Introduzione alla realtà]] (`timeo introduzione alla realtà promo.pdf`) — *lettura libera consigliata, non d'esame*
 - [[Caronia - Dal cyborg al postumano]] (`dal-cyborg-al-postumano-antonio-caronia-pr_2ee857839fffdb768b18a9162e740173.pdf`)
 - [[Chesbrough - Open Innovation]] (`LIBRO-Henry-Chesbrough-Open-Innovation.pdf`)
 - [[Deleuze - Pourparler]] (`ITA deleuze-gilles-pourparler-1.pdf`, `Deleuze - Pourparles.pdf`)
-- [[Lorenz - Flexible Visual Systems]] (`FlexibleVisualSystem-MartinLorenz.pdf`)
-- [[Perondi - L'alta leggibilità (non) esiste]] (`l'alta leggibilità non esiste.pdf`)
+- [[Goodman - Vedere e costruire il mondo]] (`Goodman Vedere e Costruire il mondo.pdf`) — **obbligatorio individuale assegnato a wasdelo (G03) per la Disputatio del 15/01/2027**
+- [[Lorenz - Flexible Visual Systems]] (`FlexibleVisualSystem-MartinLorenz.pdf`) — *opzionale*
+- [[Perondi - L'alta leggibilità (non) esiste]] (`l'alta leggibilità non esiste.pdf`) — **obbligatorio per tutti entro l'esame (`07/05/2027`)**
 - [[Trans Europe Halles - Design Handbook for Cultural Centres]] (`Design-Handbook-full-version.pdf`)
 - [[Trans Europe Halles - Managing Independent Cultural Centres]] (`Managing_Independent_Cultural_Centers.pdf`)
 
 ## 🧩 Esempi, Formule o Casi Pratici
 - *(Spazio per appunti delle lezioni, casi studio ed esercitazioni sul project work)*
+
+## 📌 Avvisi, Scadenze e Risorse dal Gruppo del Corso (11/12/2026)
+- **Scadenze testi d'esame chiarite dal docente:**
+  - **Entro G04 (`15/01/2027`, ore 08:30):** lettura critica del libro obbligatorio assegnato individualmente in G03 (`[[Goodman - Vedere e costruire il mondo]]`) per la *Disputatio* e `Scheda 06`.
+  - **Entro l'esame (`07/05/2027`):** lettura obbligatoria per tutta la classe di `[[Perondi - L'alta leggibilità (non) esiste]]` (non richiesto al rientro delle vacanze natalizie).
+  - **Facoltativi:** `[[Lorenz - Flexible Visual Systems]]` (opzionale per sistemi visivi dinamici) e `[[Camurri - Introduzione alla realtà]]` (lettura libera, non d'esame).
+- **Continuità didattica (Comunicazione Guerrilla):** durante la giornata G03 (`11/12/2026`) è intervenuto in aula il **Prof. Andrea Natella** (co-docente di [[Corso - Elementi di Storia della Comunicazione Sociale]]), che dopo questo modulo insegnerà strategie di comunicazione *guerrilla*.
+- **Strumenti AI & Second Brain segnalati dal docente:**
+  - Frontend locali per interrogare il Second Brain: [Onyx](https://github.com/onyx-dot-app/onyx) e [Open WebUI](https://github.com/open-webui/open-webui) (oltre alle risorse di lettura segnalate in classe su `https://fmhy.net/reading`, voci con stellina).
+  - Selezione di repository AI/workflow da esplorare (da schermata condivisa dal docente): `Graphicle` (già attivo nel vault), `Orca`, `Ruflo`, `Reason Network`, `durable-harness`, `git-ai`, `Graphify`, `ai-memory`, `Hy-Memory`, `TokenEconomizer`, `earshot`, `axuse`, `imozuru`, `esp32-iphone-agent`, `agentplay`, `HyperFrames`, `fx0`, `blender-skills`, `audio-studio-mcp`, `rossark-motion-skill`.
 
 ## 🔁 Domande di Ripasso (Active Recall)
 - **Domanda:** Qual è la differenza tra approccio deterministico e approccio generativo nella progettazione culturale?
@@ -62,7 +73,7 @@ tags:
 - [[Appunti a mano - Fondamenti di Marketing Culturale - Worldmaking Iperstizione e Design Fiction]]
 
 ## 📄 Schemi e Sintesi
-- [[Schema Riassuntivo - Fondamenti di Marketing Culturale (Tartaglia).pdf]] *(schema riassuntivo G01–G02: slide + appunti a mano + 8 Note Atomiche + TEH, aggiornato al 11/12/2026)*
+- [[Schema Riassuntivo - Fondamenti di Marketing Culturale (Tartaglia).pdf]] *(schema riassuntivo 3 lezioni + 4 appunti a mano + 14 Note Atomiche + 12 testi + 1 nuovi allegati, aggiornato al 15/12/2026)*
 
 ## 🔗 Collegamenti
 - Area: [[MOC - Comunicazione e Marketing]], [[MOC - Letture, Filosofia e Lingue]]

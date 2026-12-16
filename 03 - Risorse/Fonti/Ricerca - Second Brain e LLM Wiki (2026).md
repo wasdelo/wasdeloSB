@@ -25,6 +25,7 @@ tags:
 - **Andrej Karpathy — *LLM Wiki* (aprile 2026):** invece di ricalcolare ogni volta via RAG sui documenti grezzi, l'agente compila un wiki Markdown persistente su 3 strati (**Fonti grezze immutabili**, **Wiki compilato dall'AI**, **Schema `AGENTS.md`**) con due file cardine (`index.md`, `log.md`) e tre operazioni: **Ingest**, **Query** (risalvare nel wiki le risposte migliori) e **Lint** (audit periodico di orfani, contraddizioni e link mancanti).
 - **LangChain OpenWiki Brains (luglio 2026) & Microsoft `llmwiki` v1.1.0 (novembre 2026):** framework e MCP/skill dedicati (`/wiki-ingest`, `/wiki-ask`, `/wiki-lint`, `/wiki-fix`, `/wiki-save`).
 - **Obsidian 2026 (v1.15.0 / Connectors, ottobre–novembre 2026):** lancio di **Obsidian Connectors / Skills** (anche per Antigravity), **Bases** (`.base` database nativi su YAML/proprietà), **Obsidian CLI / Headless** e rendering Mermaid 12.1.0 con Pele.
+- **Frontend & Tooling suggeriti nel corso IED (`11/12/2026`):** per dialogare con il proprio Second Brain sono stati segnalati **Onyx** (`github.com/onyx-dot-app/onyx`) e **Open WebUI** (`github.com/open-webui/open-webui`), insieme a un ventaglio di repository AI/memoria/agenti tra cui `Graphicle` (già integrato nel vault), `Graphify`, `ai-memory`, `Hy-Memory`, `durable-harness`, `TokenEconomizer` e `HyperFrames`.
 
 ## 🔗 Collegamenti al Second Brain
 - **Area:** [[MOC - Informatica e AI]]

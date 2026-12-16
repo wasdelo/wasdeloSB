@@ -40,6 +40,7 @@ tags:
 - [[Camurri - Introduzione alla realtà]]
 - [[Caronia - Dal cyborg al postumano]]
 - [[Deleuze - Pourparler]]
+- [[Goodman - Vedere e costruire il mondo]]
 - [[Lorenz - Flexible Visual Systems]]
 - [[Perondi - L'alta leggibilità (non) esiste]]
 

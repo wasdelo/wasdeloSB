@@ -18,11 +18,11 @@ tags:
 
 > [!info] Riferimento bibliografico & PDF
 > Perondi, L. *L'alta leggibilità (non) esiste? Cosa significa progettare un testo graficamente inclusivo*. Nomos Edizioni, in collaborazione con Progetto Grafico, Tipiblu e CAST. *(69 pp.)*
-> **Corso:** [[Corso - Fondamenti di Marketing Culturale]]
+> **Corso:** [[Corso - Fondamenti di Marketing Culturale]] — **Testo OBBLIGATORIO per tutti** *(chiarito dal docente l'11/12/2026: non per la fine delle vacanze invernali, ma da leggere tassativamente **entro l'esame** del `07/05/2027`)*.
 > **Allegato:** [[l'alta leggibilità non esiste.pdf]]
 
 ## 🎯 Perché leggo questa fonte?
-- Testo consigliato dal prof. [[Corso - Fondamenti di Marketing Culturale|Alessandro Tartaglia]] per affrontare l'accessibilità tipografica e l'inclusività della scrittura con approccio critico e basato sulle evidenze (*evidence-based design*), evitando scorciatoie commerciali nella scelta di font e dispositivi editoriali.
+- Testo obbligatorio indicato dal prof. [[Corso - Fondamenti di Marketing Culturale|Alessandro Tartaglia]] per lavorare da professionisti con testo e tipografia e affrontare l'accessibilità e l'inclusività della scrittura con approccio critico e basato sulle evidenze (*evidence-based design*), evitando scorciatoie commerciali nella scelta di font e dispositivi editoriali.
 
 ## 💡 Punti Chiave (con parole mie)
 1. **Critica alle «formule miracolose» e approccio *evidence-based*:** la ricerca scientifica non conferma che singoli caratteri certificati ad «alta leggibilità» rivoluzionino in modo generalizzato le performance di lettura; le variabili grafiche producono al più guadagni marginali utili, ma spesso condizionati da supporto e contesto.

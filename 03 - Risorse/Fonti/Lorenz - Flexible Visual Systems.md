@@ -18,7 +18,7 @@ tags:
 
 > [!info] Riferimento bibliografico & PDF
 > Lorenz, M. *Flexible Visual Systems: The Design Manual for Contemporary Visual Identities*. Slanted. *(70 pp. — estratto/copia di lavoro)*
-> **Corso:** [[Corso - Fondamenti di Marketing Culturale]]
+> **Corso:** [[Corso - Fondamenti di Marketing Culturale]] — **Testo opzionale** *(chiarito dal docente l'11/12/2026: lettura facoltativa consigliata per costruire sistemi di comunicazione dinamici, non obbligatoria per l'esame)*.
 > **Allegato:** [[FlexibleVisualSystem-MartinLorenz.pdf]]
 
 ## 🎯 Perché leggo questa fonte?

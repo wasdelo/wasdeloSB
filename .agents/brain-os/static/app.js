@@ -240,6 +240,9 @@ function renderCoursesGrid(courses) {
                 ? `<button class="btn btn-primary btn-sm" data-open-pdf="${escHtml(course.schema_pdf.path)}" data-pdf-title="${escHtml(course.schema_pdf.title)}" type="button">Schema PDF</button>`
                 : ""
             }
+            <button class="btn btn-sm btn-schema-refresh action-schemas" data-update-schema="${escHtml(course.stem)}" type="button" title="Aggiorna Schema PDF di questo corso da slide, appunti e note">
+              <svg class="sync-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            </button>
           </div>
         </article>
       `;
@@ -290,6 +293,14 @@ function renderJobsFeed(jobs) {
   $("#topMoodleBtn").classList.toggle("syncing", moodleRunning);
   $("#topMoodleLabel").textContent = moodleRunning ? "Sync in corso…" : "Sync Moodle";
 
+  const schemasRunning = jobs.some((j) => j.kind === "update-schemas" && j.status === "running");
+  document.querySelectorAll(".action-schemas").forEach((btn) => {
+    btn.classList.toggle("syncing", schemasRunning);
+    btn.disabled = schemasRunning;
+    const lbl = btn.querySelector("span");
+    if (lbl) lbl.textContent = schemasRunning ? "Aggiorno schemi…" : "Aggiorna Schemi PDF";
+  });
+
   if (!jobs.length) {
     feed.innerHTML = `<div class="panel-sub">Nessuna attività AI recente. Trascina file, avvia Sync Moodle o scrivi qui sotto.</div>`;
     return;
@@ -334,6 +345,8 @@ function manageJobPolling(jobs) {
           refreshOverview();
           if (state.currentView === "mail") {
             loadMailView();
+          } else if (state.currentView === "pdfs" || state.currentView === "courses") {
+            loadCategoryItems(state.currentView, $("#listFilterInput")?.value || "");
           }
           const latest = (res.jobs || [])[0];
           if (latest && latest.status === "error") {
@@ -401,6 +414,7 @@ function switchView(view) {
   $("#listTitle").textContent = title;
   $("#listSubtitle").textContent = sub;
   $("#listFilterInput").value = "";
+  $("#listUpdateSchemasBtn")?.classList.toggle("hidden", view !== "courses" && view !== "pdfs");
   loadCategoryItems(view, "");
 }
 
@@ -625,7 +639,7 @@ function openPdfDrawer(relPath, title) {
   $("#drawerPath").textContent = relPath;
   $("#drawerTitle").textContent = title || relPath.split("/").pop();
   $("#drawerTags").innerHTML = `<span class="pill-mini">PDF Viewer</span>`;
-  $("#drawerBody").innerHTML = `<iframe class="pdf-frame" src="/api/file?path=${encodeURIComponent(relPath)}"></iframe>`;
+  $("#drawerBody").innerHTML = `<iframe class="pdf-frame" src="/api/file?path=${encodeURIComponent(relPath)}&t=${Date.now()}"></iframe>`;
   showDrawer();
 }
 
@@ -1026,6 +1040,21 @@ async function triggerMailSync() {
   }
 }
 
+async function triggerUpdateSchemas(courseStem = "") {
+  try {
+    await apiPost("/api/actions/update-schemas", courseStem ? { course: courseStem } : {});
+    toast(
+      courseStem
+        ? `Aggiornamento Schema PDF avviato per ${courseStem.replace("Corso - ", "")}…`
+        : "Aggiornamento Schemi PDF di tutti i corsi avviato…",
+      "info"
+    );
+    refreshOverview();
+  } catch (err) {
+    toast(`Errore aggiornamento Schemi PDF: ${err.message}`, "error");
+  }
+}
+
 async function triggerChatPreset(preset, prompt = "") {
   try {
     await apiPost("/api/chat", { preset, prompt });
@@ -1041,6 +1070,9 @@ function initModalsAndActions() {
   $("#topMoodleCredsBtn")?.addEventListener("click", () => openMoodleCredsModal(false));
   $("#qaMoodleBtn").addEventListener("click", triggerMoodleSync);
   $("#qaMailSyncBtn")?.addEventListener("click", triggerMailSync);
+  $("#qaUpdateSchemasBtn")?.addEventListener("click", () => triggerUpdateSchemas(""));
+  $("#coursesUpdateAllSchemasBtn")?.addEventListener("click", () => triggerUpdateSchemas(""));
+  $("#listUpdateSchemasBtn")?.addEventListener("click", () => triggerUpdateSchemas(""));
   $("#mcCloseBtn")?.addEventListener("click", closeMoodleCredsModal);
   $("#mcCancelBtn")?.addEventListener("click", closeMoodleCredsModal);
   $("#moodleCredsModal")?.addEventListener("click", (e) => {
@@ -1262,6 +1294,12 @@ function initDelegatedClicks() {
     if (pdfTrigger) {
       $("#searchModal").classList.add("hidden");
       openPdfDrawer(pdfTrigger.dataset.openPdf, pdfTrigger.dataset.pdfTitle);
+      return;
+    }
+
+    const updateSchemaBtn = e.target.closest("[data-update-schema]");
+    if (updateSchemaBtn) {
+      triggerUpdateSchemas(updateSchemaBtn.dataset.updateSchema || "");
       return;
     }
 
@@ -3291,6 +3329,10 @@ function renderWhatsappView(data) {
   if (syncBtn) syncBtn.disabled = !data.waha_reachable || st !== "WORKING" || state.whatsapp.busy;
   const loadGrpBtn = $("#waLoadGroupsBtn");
   if (loadGrpBtn) loadGrpBtn.disabled = !data.waha_reachable || st !== "WORKING";
+  const resyncBtn = $("#waResyncHistoryBtn");
+  if (resyncBtn) resyncBtn.disabled = !data.waha_reachable || state.whatsapp.busy;
+  const allMsgToggle = $("#waAllMessagesToggle");
+  if (allMsgToggle) allMsgToggle.checked = !data.ignore_noise;
   const catBtn = $("#waCatalogBtn");
   if (catBtn) catBtn.disabled = !(data.notes && data.notes.length);
 
@@ -3416,13 +3458,84 @@ function initWhatsappControls() {
       }
       const imp = (res.new_imported || []).length;
       const ign = (res.new_skipped || []).length;
-      toast(`Sync WhatsApp completato: +${imp} importati, ${ign} filtrati.`, "success");
+      if (imp === 0 && (res.total_imported || 0) === 0) {
+        toast("0 messaggi trovati nello store WAHA. Usa 'Ricollega per Cronologia Completa (QR)' oppure 'Importa Export (.zip/.txt)' per caricare lo storico.", "info");
+      } else {
+        toast(`Sync WhatsApp completato: +${imp} importati, ${ign} tecnici filtrati.`, "success");
+      }
       refreshOverview();
     } catch (err) {
       toast(`Errore sync WhatsApp: ${err.message}`, "error");
     } finally {
       state.whatsapp.busy = false;
       if (state.whatsapp.status) renderWhatsappView(state.whatsapp.status);
+    }
+  });
+
+  $("#waResyncHistoryBtn")?.addEventListener("click", async () => {
+    const ok = window.confirm(
+      "Ricollegare WhatsApp con cronologia completa? Verrà rigenerato il QR code da inquadrare sul telefono del bot."
+    );
+    if (!ok) return;
+    try {
+      const res = await apiPost("/api/whatsapp/resync-history", {});
+      state.whatsapp.status = res;
+      renderWhatsappView(res);
+      manageWhatsappPolling(res);
+      toast("Sessione resettata con fullSync attivo: inquadra il QR code per scaricare la cronologia.", "info");
+    } catch (err) {
+      toast(`Errore ricollegamento cronologia: ${err.message}`, "error");
+    }
+  });
+
+  $("#waAllMessagesToggle")?.addEventListener("change", async (e) => {
+    const saveAll = Boolean(e.target.checked);
+    try {
+      const res = await apiPost("/api/whatsapp/settings", { ignore_noise: !saveAll });
+      if (res.status) {
+        state.whatsapp.status = res.status;
+        renderWhatsappView(res.status);
+      }
+      toast(
+        saveAll
+          ? "Modalità completa attiva: verranno salvati tutti i messaggi."
+          : "Filtro rumore riattivato.",
+        "success"
+      );
+    } catch (err) {
+      toast(`Errore impostazioni WhatsApp: ${err.message}`, "error");
+    }
+  });
+
+  const exportInput = $("#waExportFileInput");
+  $("#waImportExportBtn")?.addEventListener("click", () => exportInput?.click());
+  exportInput?.addEventListener("change", async () => {
+    const file = exportInput.files?.[0];
+    if (!file) return;
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Lettura file fallita"));
+        reader.readAsDataURL(file);
+      });
+      toast(`Importazione cronologia da ${file.name} in corso…`, "info");
+      const res = await apiPost("/api/whatsapp/import-export", {
+        filename: file.name,
+        content_b64: b64,
+      });
+      if (res.status) {
+        state.whatsapp.status = res.status;
+        renderWhatsappView(res.status);
+      }
+      const imp = (res.new_imported || []).length;
+      const att = res.attachments_saved || 0;
+      toast(`Export importato (${res.group_name}): +${imp} messaggi, +${att} allegati.`, "success");
+      refreshOverview();
+    } catch (err) {
+      toast(`Errore import export: ${err.message}`, "error");
+    } finally {
+      exportInput.value = "";
     }
   });
 

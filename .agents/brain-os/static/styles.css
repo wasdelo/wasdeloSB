@@ -305,7 +305,8 @@ kbd {
   border-color: var(--amber);
 }
 
-.btn-moodle.syncing .sync-icon {
+.btn-moodle.syncing .sync-icon,
+.action-schemas.syncing .sync-icon {
   animation: spin 1s linear infinite;
 }
 
@@ -803,9 +804,16 @@ kbd {
 /* Courses */
 .section-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-bottom: 10px;
+}
+
+.section-header-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .section-header h3 {
@@ -893,6 +901,16 @@ kbd {
 .course-actions .btn {
   flex: 1;
   justify-content: center;
+}
+
+.course-actions .btn-schema-refresh {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  color: var(--text-muted);
+}
+
+.course-actions .btn-schema-refresh:hover:not(:disabled) {
+  color: var(--accent-hover);
 }
 
 /* Bottom Grid */
@@ -2721,10 +2739,23 @@ kbd {
   white-space: nowrap;
 }
 
+.wa-conn-foot {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 .wa-groups-foot {
   margin-top: 10px;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .wa-notes-list {

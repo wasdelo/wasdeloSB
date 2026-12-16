@@ -56,6 +56,7 @@ tags:
   - [[Caronia - Dal cyborg al postumano]]
   - [[Chesbrough - Open Innovation]]
   - [[Deleuze - Pourparler]]
+  - [[Goodman - Vedere e costruire il mondo]]
   - [[Lorenz - Flexible Visual Systems]]
   - [[Perondi - L'alta leggibilità (non) esiste]]
   - [[Trans Europe Halles - Design Handbook for Cultural Centres]]

@@ -41,7 +41,7 @@ tags:
 - [[Appunti a mano - Metodologia Progettuale - Co-creazione Brand Activism e Strategia]]
 
 ## 📄 Schemi e Sintesi
-- [[Schema Riassuntivo - Metodologia Progettuale e Brand Communication (Di Loreto).pdf]] *(schema riassuntivo Lezione 1: slide + 4 spot + appunti a mano + 3 Note Atomiche, aggiornato al 11/12/2026)*
+- [[Schema Riassuntivo - Metodologia Progettuale e Brand Communication (Di Loreto).pdf]] *(schema riassuntivo 2 lezioni + 3 appunti a mano + 7 Note Atomiche, aggiornato al 15/12/2026)*
 
 ## 🔗 Collegamenti
 - Area: [[MOC - Comunicazione e Marketing]]

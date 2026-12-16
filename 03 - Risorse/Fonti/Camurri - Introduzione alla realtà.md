@@ -18,7 +18,7 @@ tags:
 
 > [!info] Riferimento bibliografico & PDF
 > Camurri, E. (2024). *Introduzione alla realtà*. Timeo (I edizione: aprile 2024, ISBN `979-12-8122-732-3`). *(98 pp. — estratto promo)*
-> **Corso:** [[Corso - Fondamenti di Marketing Culturale]]
+> **Corso:** [[Corso - Fondamenti di Marketing Culturale]] — **Lettura libera consigliata (non d'esame)** *(chiarito dal docente l'11/12/2026: non rientra nei libri del corso e non sarà oggetto di domande d'esame)*.
 > **Allegato:** [[timeo introduzione alla realtà promo.pdf]]
 
 ## 🎯 Perché leggo questa fonte?

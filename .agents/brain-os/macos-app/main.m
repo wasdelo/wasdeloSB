@@ -141,6 +141,7 @@ static BOOL IsLocalServerURL(NSURL * _Nullable url) {
     NSArray<NSString *> *extra = @[
         [home stringByAppendingPathComponent:@".local/bin"],
         [home stringByAppendingPathComponent:@".gemini/antigravity/bin"],
+        @"/Applications/Docker.app/Contents/Resources/bin",
         @"/opt/homebrew/bin",
         @"/usr/local/bin",
         @"/usr/bin",
@@ -359,6 +360,9 @@ static BOOL IsLocalServerURL(NSURL * _Nullable url) {
         if (forceRestart) {
             [strongSelf runLifecycleCommand:@"stop" vaultPath:vaultPath error:nil];
         }
+        NSString *pausedFile = [vaultPath stringByAppendingPathComponent:@".agents/brain-os/.runtime/server.paused"];
+        [[NSFileManager defaultManager] removeItemAtPath:pausedFile error:nil];
+
         NSString *errMsg = nil;
         BOOL ok = [strongSelf runLifecycleCommand:@"ensure" vaultPath:vaultPath error:&errMsg];
         BOOL ready = ok && [strongSelf waitUntilServerReadyWithTimeout:10.0];
@@ -367,7 +371,10 @@ static BOOL IsLocalServerURL(NSURL * _Nullable url) {
             strongSelf.isBooting = NO;
             if (ready) {
                 NSURL *url = [NSURL URLWithString:[kServerOrigin stringByAppendingString:@"/"]];
-                [strongSelf.webView loadRequest:[NSURLRequest requestWithURL:url]];
+                NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                               timeoutInterval:15.0];
+                [strongSelf.webView loadRequest:req];
             } else {
                 NSString *detail = errMsg.length > 0
                     ? errMsg
@@ -514,7 +521,7 @@ static BOOL IsLocalServerURL(NSURL * _Nullable url) {
 
 - (void)reloadWebView:(id)sender {
     if (IsLocalServerURL(self.webView.URL)) {
-        [self.webView reload];
+        [self.webView reloadFromOrigin];
     } else {
         [self bootServerAndLoadForceRestart:NO];
     }

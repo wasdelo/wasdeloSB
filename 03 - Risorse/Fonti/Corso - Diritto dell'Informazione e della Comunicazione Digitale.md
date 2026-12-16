@@ -50,7 +50,7 @@ tags:
 - [[Appunti a mano - Diritto dell'Informazione - Stampa Bilanciamento Diffamazione e Oblio]]
 
 ## 📄 Schemi e Sintesi
-- [[Schema Riassuntivo - Diritto dell'Informazione (Salvini).pdf]] *(schema riassuntivo Lezione 1: slide + appunti a mano + 4 Note Atomiche, aggiornato al 11/12/2026)*
+- [[Schema Riassuntivo - Diritto dell'Informazione (Salvini).pdf]] *(schema riassuntivo 2 lezioni + 2 appunti a mano + 4 Note Atomiche, aggiornato al 15/12/2026)*
 
 ## 🔗 Collegamenti
 - Area: [[MOC - Comunicazione e Marketing]], [[MOC - Informatica e AI]]

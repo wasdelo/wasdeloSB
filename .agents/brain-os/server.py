@@ -1562,6 +1562,25 @@ _WA_MODULE_CACHE: Any = None
 _WA_MODULE_LOCK = threading.Lock()
 _MOODLE_MODULE_CACHE: Any = None
 _MOODLE_MODULE_LOCK = threading.Lock()
+_SCHEMA_MODULE_CACHE: Any = None
+_SCHEMA_MODULE_LOCK = threading.Lock()
+
+
+def load_schema_module(vault_root: Path) -> Any:
+    global _SCHEMA_MODULE_CACHE
+    with _SCHEMA_MODULE_LOCK:
+        if _SCHEMA_MODULE_CACHE is not None:
+            return _SCHEMA_MODULE_CACHE
+        schema_script = vault_root / ".agents/brain-os/generate_course_schemas.py"
+        if not schema_script.is_file():
+            raise FileNotFoundError("Script generate_course_schemas.py non trovato")
+        spec = importlib.util.spec_from_file_location("wbo_generate_course_schemas", str(schema_script))
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Impossibile caricare generate_course_schemas.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _SCHEMA_MODULE_CACHE = mod
+        return mod
 
 
 def load_moodle_module(vault_root: Path) -> Any:
@@ -1638,6 +1657,8 @@ def build_whatsapp_status_payload(vault_root: Path) -> dict[str, Any]:
         "me": status.get("me"),
         "error": status.get("error", ""),
         "monitored_groups": cfg.get("monitored_groups", []),
+        "ignore_noise": bool(cfg.get("ignore_noise", False)),
+        "full_sync": True,
         "last_sync": last_sync,
         "total_imported": total_imported,
         "total_ignored": total_ignored,
@@ -2662,6 +2683,50 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
 
             job = run_native_job("Sync Mail IED", "mail-sync", _do_mail_sync)
             self.send_json({"ok": True, "job": job})
+        elif path == "/api/actions/update-schemas":
+            course_filter = str(data.get("course") or "").strip()
+            label = (
+                f"Aggiorna Schema PDF ({course_filter.replace('Corso - ', '')})"
+                if course_filter
+                else "Aggiorna Schemi PDF Corsi"
+            )
+
+            def _do_update_schemas() -> dict[str, Any]:
+                script = VAULT_ROOT / ".agents/brain-os/generate_course_schemas.py"
+                if not script.is_file():
+                    return {"ok": False, "error": "Script generate_course_schemas.py non trovato."}
+                cmd = [sys.executable, str(script), "--json"]
+                if course_filter:
+                    cmd.extend(["--course", course_filter])
+                else:
+                    cmd.append("--all")
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(VAULT_ROOT),
+                    capture_output=True,
+                    text=True,
+                    env=_subprocess_clean_env(),
+                    timeout=240,
+                )
+                raw = (proc.stdout or "").strip()
+                try:
+                    out = json.loads(raw) if raw else {}
+                except json.JSONDecodeError:
+                    out = {}
+                if not out.get("ok"):
+                    errs = out.get("errors") or []
+                    err_msg = "; ".join(errs) if errs else (proc.stderr.strip() or raw or f"Generazione schemi fallita ({proc.returncode})")
+                    return {"ok": False, "error": err_msg}
+                schemas = out.get("schemas") or []
+                summary = ", ".join(
+                    f"{s['pdf_name']} ({round(s['size_bytes'] / 1024)} KB)"
+                    for s in schemas
+                )
+                reply = f"Aggiornati {len(schemas)} schemi PDF al {out.get('date_it')}: {summary}."
+                return {"ok": True, "reply": reply}
+
+            job = run_native_job(label, "update-schemas", _do_update_schemas)
+            self.send_json({"ok": True, "job": job})
         elif path == "/api/actions/open-obsidian":
             rel = (data.get("path") or "").strip()
             uri = f"obsidian://open?vault={urllib.parse.quote('Second Brain')}"
@@ -2720,10 +2785,16 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             self.handle_mail_mark_read(data)
         elif path == "/api/whatsapp/start":
             self.handle_whatsapp_start()
+        elif path == "/api/whatsapp/resync-history":
+            self.handle_whatsapp_resync_history()
+        elif path == "/api/whatsapp/settings":
+            self.handle_whatsapp_settings(data)
         elif path == "/api/whatsapp/groups":
             self.handle_whatsapp_groups(data)
         elif path == "/api/whatsapp/sync":
             self.handle_whatsapp_sync()
+        elif path == "/api/whatsapp/import-export":
+            self.handle_whatsapp_import_export(data)
         elif path == "/api/whatsapp/catalog-ai":
             self.handle_whatsapp_catalog_ai()
         elif path == "/api/whatsapp/webhook":
@@ -3139,11 +3210,51 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
         try:
             mod = load_whatsapp_module(VAULT_ROOT)
             cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
-            res = mod.sync_monitored_groups(VAULT_ROOT, cfg, limit=100)
+            res = mod.sync_monitored_groups(VAULT_ROOT, cfg, limit=0)
             res["status"] = build_whatsapp_status_payload(VAULT_ROOT)
             self.send_json(res)
         except Exception as exc:
             self.send_json({"error": str(exc)}, 500)
+
+    def handle_whatsapp_resync_history(self) -> None:
+        try:
+            mod = load_whatsapp_module(VAULT_ROOT)
+            cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+            mod.resync_full_history(cfg)
+            self.send_json(build_whatsapp_status_payload(VAULT_ROOT))
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 500)
+
+    def handle_whatsapp_settings(self, data: dict[str, Any]) -> None:
+        try:
+            mod = load_whatsapp_module(VAULT_ROOT)
+            cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+            cfg["ignore_noise"] = bool(data.get("ignore_noise"))
+            mod.save_config(VAULT_ROOT, cfg)
+            self.send_json({"ok": True, "status": build_whatsapp_status_payload(VAULT_ROOT)})
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 400)
+
+    def handle_whatsapp_import_export(self, data: dict[str, Any]) -> None:
+        filename = str(data.get("filename") or "chat.txt").strip()
+        b64_raw = str(data.get("content_b64") or "").strip()
+        if not b64_raw:
+            self.send_json({"error": "Contenuto file mancante."}, 400)
+            return
+        if "," in b64_raw and b64_raw.startswith("data:"):
+            b64_raw = b64_raw.split(",", 1)[1]
+        try:
+            raw_bytes = base64.b64decode(b64_raw, validate=False)
+            mod = load_whatsapp_module(VAULT_ROOT)
+            cfg = mod.load_config(VAULT_ROOT, bootstrap_docker=True)
+            mon = cfg.get("monitored_groups") or []
+            gname = str(data.get("group_name") or (mon[0].get("name") if mon else "")).strip()
+            gid = str(data.get("group_id") or (mon[0].get("id") if mon else "")).strip()
+            res = mod.import_whatsapp_export(VAULT_ROOT, cfg, gname, gid, filename, raw_bytes)
+            res["status"] = build_whatsapp_status_payload(VAULT_ROOT)
+            self.send_json(res)
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 400)
 
     def handle_whatsapp_catalog_ai(self) -> None:
         prompt = (
@@ -3365,7 +3476,19 @@ def run_self_test() -> int:
         assert JOBS[native_job["id"]]["reply"] == "ok-native"
         passed += 1
 
-    print(f"wasdelo brain OS self-test: {passed}/14 PASS")
+        wa_mod = load_whatsapp_module(VAULT_ROOT)
+        assert callable(getattr(wa_mod, "resync_full_history", None))
+        assert callable(getattr(wa_mod, "import_whatsapp_export", None))
+
+        schema_mod = load_schema_module(VAULT_ROOT)
+        assert callable(getattr(schema_mod, "generate_schemas", None))
+        schema_course = schema_mod.collect_course_bundle(
+            root / "03 - Risorse/Fonti/Corso - Test.md", root
+        )
+        assert "<title>Schema Riassuntivo" in schema_mod.render_course_html(schema_course)
+        passed += 1
+
+    print(f"wasdelo brain OS self-test: {passed}/15 PASS")
     return 0
 
 
