@@ -189,6 +189,8 @@ function renderOverview(data) {
   $("#dot-tg").className = `dot ${data.system?.telegram_running ? "dot-green" : "dot-red"}`;
   $("#val-tg").textContent = data.system?.telegram_running ? "Attivo" : "Fermo";
 
+  updateWhatsappSidebarDot(data.system?.whatsapp);
+
   const syncDate = data.moodle_last_sync || "Mai";
   $("#val-moodle").textContent = syncDate;
   $("#topMoodleBadge").textContent = syncDate;
@@ -3279,8 +3281,36 @@ async function loadWhatsappView(silent = false) {
   }
 }
 
+function updateWhatsappSidebarDot(wa) {
+  const dot = $("#dot-wa");
+  const val = $("#val-wa");
+  if (!dot || !val) return;
+  const st = String(wa?.status || "OFFLINE").toUpperCase();
+  const reachable = Boolean(wa?.reachable);
+  if (st === "WORKING") {
+    dot.className = "dot dot-green";
+    val.textContent = "Attivo";
+  } else if (st === "SCAN_QR_CODE") {
+    dot.className = "dot dot-amber";
+    val.textContent = "QR";
+  } else if (st === "STARTING") {
+    dot.className = "dot dot-amber";
+    val.textContent = "Avvio…";
+  } else if (st === "UNAUTHORIZED") {
+    dot.className = "dot dot-amber";
+    val.textContent = "Auth";
+  } else if (!reachable) {
+    dot.className = "dot dot-red";
+    val.textContent = "Offline";
+  } else {
+    dot.className = "dot dot-red";
+    val.textContent = "Fermo";
+  }
+}
+
 function renderWhatsappView(data) {
   const st = data.session_status || "OFFLINE";
+  updateWhatsappSidebarDot({ reachable: data.waha_reachable, status: st });
   const sub = $("#waMetaSub");
   if (sub) {
     const syncPart = data.last_sync ? ` · Ultimo sync: ${data.last_sync}` : "";

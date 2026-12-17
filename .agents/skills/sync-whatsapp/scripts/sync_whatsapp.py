@@ -242,9 +242,9 @@ def load_config(vault_root: Path = VAULT_ROOT, bootstrap_docker: bool = True) ->
                 cfg.update(loaded)
         except Exception:
             pass
-    if not cfg.get("api_key") and bootstrap_docker:
+    if bootstrap_docker:
         detected = bootstrap_api_key_from_docker()
-        if detected:
+        if detected and detected != cfg.get("api_key"):
             cfg["api_key"] = detected
             save_config(vault_root, cfg)
     if not isinstance(cfg.get("monitored_groups"), list):

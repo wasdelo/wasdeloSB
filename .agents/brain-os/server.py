@@ -1055,6 +1055,7 @@ def build_overview_payload(vault_root: Path) -> dict[str, Any]:
         "system": {
             "ai_connected": bool(find_agentapi()),
             "telegram_running": is_telegram_running(),
+            "whatsapp": get_whatsapp_quick_status(vault_root),
             "ffmpeg_available": FFMPEG_BIN.is_file(),
             "sips_available": SIPS_BIN.is_file(),
         },
@@ -1615,6 +1616,22 @@ def load_whatsapp_module(vault_root: Path) -> Any:
         spec.loader.exec_module(mod)
         _WA_MODULE_CACHE = mod
         return mod
+
+
+def get_whatsapp_quick_status(vault_root: Path) -> dict[str, Any]:
+    try:
+        mod = load_whatsapp_module(vault_root)
+        cfg = mod.load_config(vault_root, bootstrap_docker=False)
+        st = mod.get_session_status(cfg)
+        if st.get("session_status") == "UNAUTHORIZED":
+            cfg = mod.load_config(vault_root, bootstrap_docker=True)
+            st = mod.get_session_status(cfg)
+        return {
+            "reachable": bool(st.get("waha_reachable")),
+            "status": str(st.get("session_status") or "OFFLINE"),
+        }
+    except Exception:
+        return {"reachable": False, "status": "OFFLINE"}
 
 
 def build_whatsapp_status_payload(vault_root: Path) -> dict[str, Any]:
