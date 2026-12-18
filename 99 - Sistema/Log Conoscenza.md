@@ -88,3 +88,10 @@ Registro cronologico append-only delle principali operazioni di ingest, distilla
 
 ## [2026-12-16] backup | Sync GitHub (Backup Second Brain — 2026-12-16 14:09)
 - Caricata versione corrente su branch `main` da `wasdelo brain OS`.
+
+## [2026-12-17] backup | Sync GitHub (Backup Second Brain — 2026-12-17 12:16)
+- Caricata versione corrente su branch `main` da `wasdelo brain OS`.
+
+## [2026-12-18] sistema | Nuove Skill Obsidian e Template Mirati
+- Aggiunte skill `.agents/skills/json-canvas/SKILL.md` e `.agents/skills/obsidian-bases/SKILL.md`.
+- Aggiunti template `99 - Sistema/Template/Template - Case Study e Campagna.md`, `99 - Sistema/Template/Template - Scheda Esame.md` e vista `99 - Sistema/Basi/Esami e Case Study.base`.

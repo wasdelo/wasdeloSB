@@ -1,0 +1,49 @@
+filters:
+  and:
+    - file.ext == "md"
+    - not:
+        - file.inFolder("99 - Sistema/Template")
+properties:
+  tipo:
+    displayName: Tipo
+  corso:
+    displayName: Corso
+  docente:
+    displayName: Docente
+  data_esame:
+    displayName: Data esame
+  modalita:
+    displayName: Modalità
+  brand_o_ente:
+    displayName: Brand / Ente
+  anno:
+    displayName: Anno
+  canale:
+    displayName: Canale
+  stato:
+    displayName: Stato
+  creato:
+    displayName: Creato
+views:
+  - type: table
+    name: Schede Esame
+    filters:
+      and:
+        - tipo == "esame"
+    order:
+      - file.name
+      - corso
+      - data_esame
+      - modalita
+      - stato
+  - type: table
+    name: Case Study & Campagne
+    filters:
+      and:
+        - tipo == "case-study"
+    order:
+      - file.name
+      - brand_o_ente
+      - anno
+      - corso
+      - stato
